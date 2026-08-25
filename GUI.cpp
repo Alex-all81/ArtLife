@@ -594,7 +594,7 @@ void GUI::renderGeneWindow() {
     }
     
     if (currentTick - lastStatTick >= 5 || forceStatsUpdate) {
-        std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age;
+        std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age, social, altru;
         
         {
             std::lock_guard<std::mutex> snap_lock(snapMutex);
@@ -610,6 +610,8 @@ void GUI::renderGeneWindow() {
                     impuls.push_back(g.impulsivity);
                     sight.push_back(g.sight);
                     smell.push_back(g.smell);
+                    social.push_back(g.socialBias);
+                    altru.push_back(g.altruism);
                     energy.push_back(cell.animal.energy);
                     age.push_back(static_cast<float>(cell.animal.age));
                 }
@@ -627,7 +629,8 @@ void GUI::renderGeneWindow() {
             {"3. Speed", calc(speed)},          {"4. Power", calc(power)},
             {"5. Threshold", calc(threshold)},  {"6. Mutability", calc(mutab)},
             {"7. Impulsivity", calc(impuls)},   {"8. Sight", calc(sight)},
-            {"9. Smell", calc(smell)},          {"~ Energy", calc(energy)},
+            {"9. Smell", calc(smell)},          {"10. Social Bias", calc(social)},
+            {"11. Altruism", calc(altru)},      {"~ Energy", calc(energy)},
             {"~ Age", calc(age)}
         };
 

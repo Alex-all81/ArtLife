@@ -255,10 +255,21 @@ float getCarnivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_
 }
 
 float getTargetScore(const BehaviorContext& ctx, const Cell& tCell, float d, bool can_see) {
+    float score = 0.0f;
     if (ctx.animal.genes.dietBias < 0.5f) {
-        return getHerbivoreScore(ctx, tCell, can_see);
+        score = getHerbivoreScore(ctx, tCell, can_see);
+    } else {
+        score = getCarnivoreScore(ctx, tCell, can_see);
     }
-    return getCarnivoreScore(ctx, tCell, can_see);
+    
+    // --- Социальное стайное движение ---
+    if (can_see && tCell.animal.alive && tCell.animal.id != ctx.animal.id) {
+        if (tCell.animal.species_signature == ctx.animal.species_signature) {
+            score += ctx.animal.genes.socialBias * 5.0f;
+        }
+    }
+    
+    return score;
 }
 
 MovementTarget getDirectionToTarget(const BehaviorContext& ctx, int tx, int ty, float score) {
