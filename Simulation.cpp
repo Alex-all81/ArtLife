@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <sstream>
 #include <memory>
+#include <thread>
 #include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
@@ -523,6 +524,10 @@ Simulation::Simulation(const std::string& configFile) {
     cellIndices.resize(width * height);
     std::iota(cellIndices.begin(), cellIndices.end(), 0);
 
+    num_threads = std::max(1, (int)std::thread::hardware_concurrency() - 1);
+    chunkIndices.resize(num_threads);
+    std::iota(chunkIndices.begin(), chunkIndices.end(), 0);
+
     ensureDirectoriesExist();
 
     auto now = std::chrono::system_clock::now();
@@ -592,9 +597,16 @@ void Simulation::addPlants(int count) {
 }
 
 void Simulation::update() {
-    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
-        if ((*currentGrid)[idx].animal.alive) {
-            (*currentGrid)[idx].animal.orig_idx = idx;
+    std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
+        int x_start = chunkIdx * (width / num_threads);
+        int x_end = (chunkIdx == num_threads - 1) ? width : (chunkIdx + 1) * (width / num_threads);
+        for (int y = 0; y < height; ++y) {
+            for (int x = x_start; x < x_end; ++x) {
+                int idx = y * width + x;
+                if ((*currentGrid)[idx].animal.alive) {
+                    (*currentGrid)[idx].animal.orig_idx = idx;
+                }
+            }
         }
     });
 
@@ -604,31 +616,50 @@ void Simulation::update() {
         animalKilled[i].store(false, std::memory_order_relaxed);
     }
 
-    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
-        (*nextGrid)[idx].plant_count = 0;
-        (*nextGrid)[idx].plant_energy = 0.0f;
-        (*nextGrid)[idx].animal.alive = false;
-        (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
-        (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f;
-        (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f;
-        (*nextGrid)[idx].lock.clear();
-        });
-
-    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
-        int x = idx % width;
-        int y = idx / width;
-        std::mt19937 local_rng(tick * 0x1234567 + idx);
-        processCell(x, y, local_rng, animalKilled.get());
-        });
-
-    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
-        if ((*nextGrid)[idx].animal.alive) {
-            int orig = (*nextGrid)[idx].animal.orig_idx;
-            if (orig != -1 && animalKilled[orig].load(std::memory_order_relaxed)) {
-                float energy = (*nextGrid)[idx].animal.energy;
+    std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
+        int x_start = chunkIdx * (width / num_threads);
+        int x_end = (chunkIdx == num_threads - 1) ? width : (chunkIdx + 1) * (width / num_threads);
+        for (int y = 0; y < height; ++y) {
+            for (int x = x_start; x < x_end; ++x) {
+                int idx = y * width + x;
+                (*nextGrid)[idx].plant_count = 0;
+                (*nextGrid)[idx].plant_energy = 0.0f;
                 (*nextGrid)[idx].animal.alive = false;
-                (*nextGrid)[idx].carrion += energy * 0.8f;
-                (*nextGrid)[idx].fertility += energy * 0.2f;
+                (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
+                (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f;
+                (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f;
+                (*nextGrid)[idx].lock.clear();
+            }
+        }
+    });
+
+    std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
+        int x_start = chunkIdx * (width / num_threads);
+        int x_end = (chunkIdx == num_threads - 1) ? width : (chunkIdx + 1) * (width / num_threads);
+        for (int y = 0; y < height; ++y) {
+            for (int x = x_start; x < x_end; ++x) {
+                int idx = y * width + x;
+                std::mt19937 local_rng(tick * 0x1234567 + idx);
+                processCell(x, y, local_rng, animalKilled.get());
+            }
+        }
+    });
+
+    std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
+        int x_start = chunkIdx * (width / num_threads);
+        int x_end = (chunkIdx == num_threads - 1) ? width : (chunkIdx + 1) * (width / num_threads);
+        for (int y = 0; y < height; ++y) {
+            for (int x = x_start; x < x_end; ++x) {
+                int idx = y * width + x;
+                if ((*nextGrid)[idx].animal.alive) {
+                    int orig = (*nextGrid)[idx].animal.orig_idx;
+                    if (orig != -1 && animalKilled[orig].load(std::memory_order_relaxed)) {
+                        float energy = (*nextGrid)[idx].animal.energy;
+                        (*nextGrid)[idx].animal.alive = false;
+                        (*nextGrid)[idx].carrion += energy * 0.8f;
+                        (*nextGrid)[idx].fertility += energy * 0.2f;
+                    }
+                }
             }
         }
     });

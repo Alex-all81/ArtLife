@@ -58,6 +58,8 @@ private:
     std::vector<Cell>* nextGrid;
     
     std::vector<int> cellIndices;
+    std::vector<int> chunkIndices;
+    int num_threads = 1;
     std::string session_id;
     
     void processCell(int x, int y, std::mt19937& rng, std::atomic<bool>* animalKilled);
