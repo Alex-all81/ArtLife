@@ -608,18 +608,13 @@ void GUI::renderFileMenu() {
 void GUI::renderGeneWindow() {
         ImGui::Begin("Gene Distribution");
     
-    int currentTick;
-    {
-        std::lock_guard<std::mutex> snap_lock(snapMutex);
-        currentTick = snapTick;
-    }
+    int currentTick = guiTick;
     
     if (currentTick - lastStatTick >= 5 || forceStatsUpdate) {
         std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age, social, altru;
         
         {
-            std::lock_guard<std::mutex> snap_lock(snapMutex);
-            for (const auto& cell : snapGrid) {
+            for (const auto& cell : guiGrid) {
                 if (cell.animal.alive) {
                     const auto& g = cell.animal.genes;
                     diet.push_back(g.dietBias);
@@ -719,12 +714,16 @@ void GUI::renderImGui() {
     if (currentViewMode < 0 || currentViewMode >= (int)viewHandlers.size()) return;
     const auto& handler = viewHandlers[currentViewMode];
 
-    { // Открываем безопасную зону для работы с фотоснимком кадра
+    {
         std::lock_guard<std::mutex> snap_lock(snapMutex);
-        currentTick = snapTick;
-        const auto& grid = snapGrid;
+        guiTick = snapTick;
+        guiGrid = snapGrid;
+    }
+    
+    currentTick = guiTick;
+    const auto& grid = guiGrid;
 
-        for (size_t i = 0; i < grid.size(); ++i) {
+    for (size_t i = 0; i < grid.size(); ++i) {
             bool hasAnimal = grid[i].animal.alive;
             bool hasPlant = grid[i].plant_count > 0;
 
@@ -770,7 +769,6 @@ void GUI::renderImGui() {
             }
             pixelBuffer[i] = color;
         }
-    } 
     snapshotRequested = true; 
 	
     if (animalCount > 0) {
@@ -920,8 +918,7 @@ void GUI::renderImGui() {
         int y = static_cast<int>((mousePos.y - imgMin.y) / imgSize.y * simulation.getHeight());
         
         if (x >= 0 && x < simulation.getWidth() && y >= 0 && y < simulation.getHeight()) {
-            std::lock_guard<std::mutex> snap_lock(snapMutex);
-            const Cell& cell = snapGrid[y * simulation.getWidth() + x];
+            const Cell& cell = guiGrid[y * simulation.getWidth() + x];
             
             ImGui::BeginTooltip();
             ImGui::Text("Cell: [%d, %d]", x, y);

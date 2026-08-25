@@ -105,6 +105,9 @@ private:
     std::vector<Cell> snapGrid;
     int snapTick = 0;
     std::atomic<bool> snapshotRequested{true};
+
+    std::vector<Cell> guiGrid;
+    int guiTick = 0;
     
     void simLoop(); // Фоновый бесконечный цикл расчетов
     // ---------------------------------------
