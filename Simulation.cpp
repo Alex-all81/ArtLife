@@ -17,6 +17,14 @@ float getRandFloat(std::mt19937& rng) {
     return (float)(rng() % 1000) / 1000.0f;
 }
 
+uint8_t calculateSpeciesSignature(const Genes& genes) {
+    int dietBin   = std::clamp(static_cast<int>(genes.dietBias * 4.0f), 0, 3); // 2 бита
+    int sizeBin   = (genes.size > 4.0f) ? 2 : ((genes.size > 1.5f) ? 1 : 0);   // 2 бита
+    int socialBin = (genes.socialBias > 0.3f) ? 1 : 0;                         // 1 бит
+    
+    return static_cast<uint8_t>((dietBin << 3) | (sizeBin << 1) | socialBin);
+}
+
 struct BehaviorContext {
     Animal& animal;
     int x, y;
@@ -196,6 +204,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.orig_idx = -1;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
+    child.species_signature = calculateSpeciesSignature(child.genes);
     spawnChild(ctx, child);
 }
 
@@ -630,6 +639,9 @@ void Simulation::addAnimals(int count) {
             else {
                 a.genes.dietBias = 0.7f + (float)(rng() % 30) / 100.0f;
             }
+            a.genes.socialBias = (float)(rng() % 200) / 100.0f - 1.0f;
+            a.genes.altruism = (float)(rng() % 100) / 100.0f;
+            a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
         }
     }

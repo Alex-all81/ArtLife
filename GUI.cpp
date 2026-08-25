@@ -154,6 +154,9 @@ void GUI::drawLegend() {
     if(currentViewMode < VIEW_HEATMAP_ENERGY) {
         ImGui::BulletText("Blue: Herbivore | Yellow: Omnivore | Red: Carnivore");
         ImGui::BulletText("Green: Plants | Gray: Fertility");
+    } else if (currentViewMode == VIEW_SPECIES) {
+        ImGui::BulletText("Each unique color corresponds to a distinct genetic Clan/Species");
+        ImGui::BulletText("Colors represent Diet, Size, and Social tendencies");
     } else if (currentViewMode >= VIEW_HEATMAP_ENERGY) {
         
         // Определяем текст для краев шкалы (минимум и максимум)
@@ -167,6 +170,8 @@ void GUI::drawLegend() {
             case VIEW_HEATMAP_POWER:     low_text = "0.0";  high_text = "2.0";   break;
             case VIEW_HEATMAP_THRESHOLD: low_text = "0.3";  high_text = "0.9";   break;
             case VIEW_HEATMAP_MUTABILITY:low_text = "0.0";  high_text = "0.5";   break;
+            case VIEW_HEATMAP_SOCIAL:    low_text = "-1.0"; high_text = "1.0";   break;
+            case VIEW_HEATMAP_ALTRUISM:  low_text = "0.0";  high_text = "1.0";   break;
         }
 
         ImGui::Text("%s", low_text.c_str());
@@ -204,6 +209,8 @@ void GUI::drawLegend() {
                     case VIEW_HEATMAP_POWER:     real_val = normalized_val * 2.0f; break;
                     case VIEW_HEATMAP_THRESHOLD: real_val = normalized_val * 0.6f + 0.3f; break;
                     case VIEW_HEATMAP_MUTABILITY:real_val = normalized_val * 0.5f; break;
+                    case VIEW_HEATMAP_SOCIAL:    real_val = normalized_val * 2.0f - 1.0f; break;
+                    case VIEW_HEATMAP_ALTRUISM:  real_val = normalized_val; break;
                 }
                 ImGui::Text("Value: %.2f", real_val);
             }
@@ -422,6 +429,46 @@ void GUI::renderImGui() {
         return 0xFF000000 | (b << 16) | (g << 8) | r;
     };
 
+    auto getSpeciesColor = [](uint8_t signature) -> uint32_t {
+        int dietBin = (signature >> 3) & 0x3;
+        int sizeBin = (signature >> 1) & 0x3;
+        int socialBin = signature & 0x1;
+        
+        uint8_t r = 0, g = 0, b = 0;
+        
+        if (dietBin == 0) {
+            g = 255;
+            b = 50;
+        } else if (dietBin == 1) {
+            g = 200;
+            b = 200;
+        } else if (dietBin == 2) {
+            r = 230;
+            g = 180;
+            b = 30;
+        } else {
+            r = 255;
+            g = 30;
+            b = 30;
+        }
+        
+        if (sizeBin == 0) {
+            r = static_cast<uint8_t>(r * 0.6f);
+            g = static_cast<uint8_t>(g * 0.6f);
+            b = static_cast<uint8_t>(b * 0.6f);
+        } else if (sizeBin == 2) {
+            r = std::min(255, r + 50);
+            g = std::min(255, g + 50);
+            b = std::min(255, b + 50);
+        }
+        
+        if (socialBin == 1) {
+            b = std::min(255, b + 100);
+        }
+        
+        return 0xFF000000 | (b << 16) | (g << 8) | r;
+    };
+
     { // Открываем безопасную зону для работы с фотоснимком кадра
         std::lock_guard<std::mutex> snap_lock(snapMutex);
         currentTick = snapTick;
@@ -460,10 +507,15 @@ void GUI::renderImGui() {
                         case VIEW_HEATMAP_IMPULSIVITY: val = g.impulsivity; break;
                         case VIEW_HEATMAP_SIGHT: val = g.sight; break;
                         case VIEW_HEATMAP_SMELL: val = g.smell; break;
+                        case VIEW_HEATMAP_SOCIAL: val = (g.socialBias + 1.0f) / 2.0f; break;
+                        case VIEW_HEATMAP_ALTRUISM: val = g.altruism; break;
+                        default: break;
                     }
 
                     if (currentViewMode == VIEW_HEATMAP_DIET) {
                         color = getDietColor(g.dietBias);
+                    } else if (currentViewMode == VIEW_SPECIES) {
+                        color = getSpeciesColor(grid[i].animal.species_signature);
                     } else {
                         color = getHeatmapColor(std::clamp(val, 0.0f, 1.0f));
                     }
@@ -555,7 +607,7 @@ void GUI::renderImGui() {
         "Classic (Both)", "Animals Only", "Plants Only", "Plant Density",
         "Heatmap: Energy",  "Heatmap: Fertility",  "Heatmap: Age", "Heatmap: Diet", "Heatmap: Size", "Heatmap: Speed",
         "Heatmap: Power", "Heatmap: Threshold", "Heatmap: Mutability", "Heatmap: Impulsivity",
-        "Heatmap: Sight", "Heatmap: Smell"
+        "Heatmap: Sight", "Heatmap: Smell", "Heatmap: Social", "Heatmap: Altruism", "Species/Clans"
     };
     ImGui::Combo("View Mode", &currentViewMode, viewModes, IM_ARRAYSIZE(viewModes));
     drawLegend();

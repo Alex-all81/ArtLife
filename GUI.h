@@ -48,7 +48,10 @@ private:
         VIEW_HEATMAP_MUTABILITY,
         VIEW_HEATMAP_IMPULSIVITY,
         VIEW_HEATMAP_SIGHT,
-        VIEW_HEATMAP_SMELL
+        VIEW_HEATMAP_SMELL,
+        VIEW_HEATMAP_SOCIAL,
+        VIEW_HEATMAP_ALTRUISM,
+        VIEW_SPECIES
     };
     int currentViewMode = VIEW_CLASSIC;
         

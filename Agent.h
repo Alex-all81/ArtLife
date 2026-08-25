@@ -16,6 +16,8 @@ enum class GeneId {
     Impulsivity,
     Sight,
     Smell,
+    SocialBias,
+    Altruism,
     Count
 };
 
@@ -37,7 +39,9 @@ inline const std::vector<GeneDescriptor>& getGeneDescriptors() {
         { GeneId::DietBias,    "DietBias",    0.0f,  1.0f,  false },
         { GeneId::Impulsivity, "Impulsivity", 0.0f,  1.0f,  false },
         { GeneId::Sight,       "Sight",       0.0f,  1.0f,  false },
-        { GeneId::Smell,       "Smell",       0.0f,  1.0f,  false }
+        { GeneId::Smell,       "Smell",       0.0f,  1.0f,  false },
+        { GeneId::SocialBias,  "SocialBias", -1.0f,  1.0f,  false },
+        { GeneId::Altruism,    "Altruism",    0.0f,  1.0f,  false }
     };
     return descriptors;
 }
@@ -55,6 +59,8 @@ struct Genes {
     float impulsivity = 0.2f;
     float sight = 0.5f;
     float smell = 0.5f;
+    float socialBias = 0.0f;
+    float altruism = 0.0f;
 
     float& operator[](GeneId id) {
         switch (id) {
@@ -67,6 +73,8 @@ struct Genes {
             case GeneId::Impulsivity: return impulsivity;
             case GeneId::Sight: return sight;
             case GeneId::Smell: return smell;
+            case GeneId::SocialBias: return socialBias;
+            case GeneId::Altruism: return altruism;
             default: throw std::out_of_range("Invalid GeneId");
         }
     }
@@ -82,6 +90,8 @@ struct Genes {
             case GeneId::Impulsivity: return impulsivity;
             case GeneId::Sight: return sight;
             case GeneId::Smell: return smell;
+            case GeneId::SocialBias: return socialBias;
+            case GeneId::Altruism: return altruism;
             default: throw std::out_of_range("Invalid GeneId");
         }
     }
@@ -94,6 +104,7 @@ struct Animal {
     float energy = 10.0f;
     bool alive = false;
     int orig_idx = -1;
+    uint8_t species_signature = 0;
 };
 
 struct Plant {
