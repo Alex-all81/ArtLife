@@ -499,7 +499,11 @@ void GUI::drawLegend() {
             ImGui::GetWindowDrawList()->AddRectFilled(col_p, ImVec2(col_p.x + 20, col_p.y + 20), col);
             ImGui::Dummy(ImVec2(20, 20));
             ImGui::Separator();
-            ImGui::Text("Hold Left Click to isolate this value (+/- %.2f)", highlightDeviation);
+            if (currentViewMode == VIEW_SPECIES) {
+                ImGui::Text("Hold Left Click to isolate this Clan");
+            } else {
+                ImGui::Text("Hold Left Click to isolate this value (+/- %.2f)", highlightDeviation);
+            }
 
             if (isHighlighting) {
                 ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
@@ -625,11 +629,11 @@ void GUI::renderGeneWindow() {
         };
 
         geneStatsCache = {
-            {"1. Diet (0=H, 1=C)", calc(diet)}, {"2. Size", calc(size)},
-            {"3. Speed", calc(speed)},          {"4. Power", calc(power)},
-            {"5. Threshold", calc(threshold)},  {"6. Mutability", calc(mutab)},
-            {"7. Impulsivity", calc(impuls)},   {"8. Sight", calc(sight)},
-            {"9. Smell", calc(smell)},          {"10. Social Bias", calc(social)},
+            {"01. Diet (0=H, 1=C)", calc(diet)}, {"02. Size", calc(size)},
+            {"03. Speed", calc(speed)},          {"04. Power", calc(power)},
+            {"05. Threshold", calc(threshold)},  {"06. Mutability", calc(mutab)},
+            {"07. Impulsivity", calc(impuls)},   {"08. Sight", calc(sight)},
+            {"09. Smell", calc(smell)},          {"10. Social Bias", calc(social)},
             {"11. Altruism", calc(altru)},      {"~ Energy", calc(energy)},
             {"~ Age", calc(age)}
         };
@@ -725,7 +729,14 @@ void GUI::renderImGui() {
                     if (handler.getColor) {
                         color = handler.getColor(val);
                     }
-                    if (isHighlighting && std::abs(val - highlightValue) <= highlightDeviation) {
+                    bool matches = false;
+                    if (currentViewMode == VIEW_SPECIES) {
+                        int targetSig = std::clamp(static_cast<int>(highlightValue * 32.0f), 0, 31);
+                        matches = (grid[i].animal.species_signature == targetSig);
+                    } else {
+                        matches = (std::abs(val - highlightValue) <= highlightDeviation);
+                    }
+                    if (isHighlighting && matches) {
                         cellMatchesHighlight = true;
                         highlightedCount++;
                     }
