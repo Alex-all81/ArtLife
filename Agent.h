@@ -93,6 +93,7 @@ struct Animal {
     int age = 0;
     float energy = 10.0f;
     bool alive = false;
+    int orig_idx = -1;
 };
 
 struct Plant {

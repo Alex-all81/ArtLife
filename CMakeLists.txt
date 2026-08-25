@@ -67,3 +67,23 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 if (TBB_FOUND)
     target_link_libraries(${PROJECT_NAME} PRIVATE TBB::tbb)
 endif()
+
+# Тестовый исполняемый файл
+add_executable(test_energy test_energy.cpp Simulation.cpp)
+target_include_directories(test_energy PRIVATE
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+    ${implot_SOURCE_DIR}
+    ${SDL2_INCLUDE_DIRS}
+    ${OPENGL_INCLUDE_DIRS}
+    ${GLEW_INCLUDE_DIRS}
+)
+target_link_libraries(test_energy PRIVATE 
+    nlohmann_json::nlohmann_json
+    ${SDL2_LIBRARIES}
+    ${OPENGL_LIBRARIES}
+    ${GLEW_LIBRARIES}
+)
+if (TBB_FOUND)
+    target_link_libraries(test_energy PRIVATE TBB::tbb)
+endif()

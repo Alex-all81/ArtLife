@@ -6,6 +6,7 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <memory>
 #include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
@@ -30,6 +31,7 @@ struct BehaviorContext {
     float base_max_age;
     float veg_shadow;
     float plant_shadow;
+    std::atomic<bool>* animalKilled;
 };
 
 struct PlantContext {
@@ -119,10 +121,11 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     if (ctx.animal.genes.dietBias <= 0.0f || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
     
     float maxEnergy = ctx.animal.genes.size * 10.0f;
-    float eatAmount = std::min({ carnEff * cCell.carrion, maxEnergy - ctx.animal.energy, cCell.carrion });
+    float maxEatAmount = (maxEnergy - ctx.animal.energy) / carnEff;
+    float eatAmount = std::min({ carnEff * cCell.carrion, maxEatAmount, cCell.carrion });
     
     if (eatAmount > 0.0f) {
-        ctx.animal.energy += eatAmount;
+        ctx.animal.energy += eatAmount * carnEff;
         int idx = ctx.y * ctx.width + ctx.x;
         while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
         ctx.nextGrid[idx].carrion = std::max(0.0f, ctx.nextGrid[idx].carrion - eatAmount);
@@ -190,6 +193,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.id = ctx.rng();
     child.age = 0;
     child.energy = repro_cost;
+    child.orig_idx = -1;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
     spawnChild(ctx, child);
@@ -372,6 +376,9 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ultimate_nIdx = nIdx;
         ultimate_moved = true;
         addCarrion(ctx, nIdx, prey.energy * 0.2f);
+        if (ctx.animalKilled) {
+            ctx.animalKilled[nIdx].store(true, std::memory_order_relaxed);
+        }
     } else if (!prey_dead && att_dead) {
         attacker_survived = false;
         int deathIdx = curr_y * ctx.width + curr_x;
@@ -381,6 +388,9 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         int deathIdx = curr_y * ctx.width + curr_x;
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, 0.0f);
         addCarrionAndFertility(ctx, nIdx, prey.energy * 0.8f, 0.0f);
+        if (ctx.animalKilled) {
+            ctx.animalKilled[nIdx].store(true, std::memory_order_relaxed);
+        }
     } else {
         moved = false;
     }
@@ -641,6 +651,18 @@ void Simulation::addPlants(int count) {
 
 void Simulation::update() {
     std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
+        if ((*currentGrid)[idx].animal.alive) {
+            (*currentGrid)[idx].animal.orig_idx = idx;
+        }
+    });
+
+    int numCells = width * height;
+    auto animalKilled = std::make_unique<std::atomic<bool>[]>(numCells);
+    for (int i = 0; i < numCells; ++i) {
+        animalKilled[i].store(false, std::memory_order_relaxed);
+    }
+
+    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
         (*nextGrid)[idx].plants.clear();
         (*nextGrid)[idx].animal.alive = false;
         (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
@@ -653,8 +675,20 @@ void Simulation::update() {
         int x = idx % width;
         int y = idx / width;
         std::mt19937 local_rng(tick * 0x1234567 + idx);
-        processCell(x, y, local_rng);
+        processCell(x, y, local_rng, animalKilled.get());
         });
+
+    std::for_each(std::execution::par_unseq, cellIndices.begin(), cellIndices.end(), [&](int idx) {
+        if ((*nextGrid)[idx].animal.alive) {
+            int orig = (*nextGrid)[idx].animal.orig_idx;
+            if (orig != -1 && animalKilled[orig].load(std::memory_order_relaxed)) {
+                float energy = (*nextGrid)[idx].animal.energy;
+                (*nextGrid)[idx].animal.alive = false;
+                (*nextGrid)[idx].carrion += energy * 0.8f;
+                (*nextGrid)[idx].fertility += energy * 0.2f;
+            }
+        }
+    });
 
     std::swap(currentGrid, nextGrid);
     tick++;
@@ -665,7 +699,7 @@ void Simulation::update() {
     }
 }
 
-void Simulation::processCell(int x, int y, std::mt19937& rng) {
+void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>* animalKilled) {
     int idx = y * width + x;
     Cell& cCell = (*currentGrid)[idx];
 
@@ -676,12 +710,18 @@ void Simulation::processCell(int x, int y, std::mt19937& rng) {
 
     int plantEatenIndex = -1;
 
-    if (cCell.animal.alive) {
+    bool animal_active = cCell.animal.alive;
+    if (animal_active && animalKilled && animalKilled[idx].load(std::memory_order_relaxed)) {
+        animal_active = false;
+    }
+
+    if (animal_active) {
         BehaviorContext ctx {
             cCell.animal, x, y, width, height,
             *currentGrid, *nextGrid, rng,
             sunlight_base, fertility_decay, mutation_step, replace_factor,
-            static_cast<float>(maxAge), veg_shadow, plant_shadow
+            static_cast<float>(maxAge), veg_shadow, plant_shadow,
+            animalKilled
         };
 
         processAnimalLifecycle(ctx, plantEatenIndex);
