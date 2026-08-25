@@ -10,6 +10,546 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+
+float getRandFloat(std::mt19937& rng) {
+    return (float)(rng() % 1000) / 1000.0f;
+}
+
+struct BehaviorContext {
+    Animal& animal;
+    int x, y;
+    int width, height;
+    const std::vector<Cell>& currentGrid;
+    std::vector<Cell>& nextGrid;
+    std::mt19937& rng;
+    float sunlight_base;
+    float fertility_decay;
+    float mutation_step;
+    float replace_factor;
+    float base_max_age;
+    float veg_shadow;
+    float plant_shadow;
+};
+
+struct PlantContext {
+    Plant& plant;
+    int x, y;
+    int width, height;
+    const Cell& currentCell;
+    std::vector<Cell>& nextGrid;
+    std::mt19937& rng;
+    float sunlight_base;
+    float plant_shadow;
+    float mutation_step;
+    float replace_factor;
+};
+
+// ==========================================
+// 1. Вспомогательные функции метаболизма
+// ==========================================
+
+float getMetabolicRate(const Animal& a) {
+    return a.genes.size * 0.05f + (a.genes.sight + a.genes.smell) * 0.2f + 0.3f;
+}
+
+bool isDead(const Animal& a, int maxAge) {
+    int animalMaxAge = maxAge + static_cast<int>(a.genes.size * 20);
+    return a.energy <= 0.0f || a.age >= animalMaxAge;
+}
+
+void processMetabolism(BehaviorContext& ctx) {
+    ctx.animal.age++;
+    ctx.animal.energy = std::max(0.0f, ctx.animal.energy - getMetabolicRate(ctx.animal));
+}
+
+void handleDeath(BehaviorContext& ctx, float maxEnergy) {
+    int idx = ctx.y * ctx.width + ctx.x;
+    float remaining_energy = std::max(0.0f, ctx.animal.energy);
+    float biomass_energy = ctx.animal.genes.size * 0.5f;
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    ctx.nextGrid[idx].carrion += remaining_energy * 0.5f + biomass_energy * 0.2f;
+    ctx.nextGrid[idx].fertility += remaining_energy * 0.2f + biomass_energy * 0.1f;
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+// ==========================================
+// 2. Вспомогательные функции питания
+// ==========================================
+
+float getHerbivoreEfficiency(const Animal& a) {
+    return 0.8f - 0.6f * a.genes.dietBias;
+}
+
+float getCarnivoreEfficiency(const Animal& a) {
+    return 0.2f + 0.6f * a.genes.dietBias;
+}
+
+int getOptimalPlantIndex(const Cell& cell, float herbEff) {
+    int target = 0;
+    float max_val = -1.0f;
+    for (size_t i = 0; i < cell.plants.size(); ++i) {
+        float val = cell.plants[i].energy * herbEff;
+        if (val > max_val) {
+            max_val = val;
+            target = i;
+        }
+    }
+    return target;
+}
+
+int choosePlantToEat(BehaviorContext& ctx, const Cell& cell) {
+    if (cell.plants.size() == 1 || getRandFloat(ctx.rng) <= ctx.animal.genes.impulsivity) {
+        return ctx.rng() % cell.plants.size();
+    }
+    return getOptimalPlantIndex(cell, getHerbivoreEfficiency(ctx.animal));
+}
+
+void eatPlants(BehaviorContext& ctx, Cell& cCell, int& plantEatenIndex, bool& ate) {
+    float herbEff = getHerbivoreEfficiency(ctx.animal);
+    if (ctx.animal.genes.dietBias >= 1.0f || cCell.plants.empty() || herbEff <= 0.0f) return;
+    
+    plantEatenIndex = choosePlantToEat(ctx, cCell);
+    ctx.animal.energy += cCell.plants[plantEatenIndex].energy * herbEff;
+    ate = true;
+}
+
+void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
+    float carnEff = getCarnivoreEfficiency(ctx.animal);
+    if (ctx.animal.genes.dietBias <= 0.0f || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
+    
+    float maxEnergy = ctx.animal.genes.size * 10.0f;
+    float eatAmount = std::min({ carnEff * cCell.carrion, maxEnergy - ctx.animal.energy, cCell.carrion });
+    
+    if (eatAmount > 0.0f) {
+        ctx.animal.energy += eatAmount;
+        int idx = ctx.y * ctx.width + ctx.x;
+        while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+        ctx.nextGrid[idx].carrion = std::max(0.0f, ctx.nextGrid[idx].carrion - eatAmount);
+        ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+        ate = true;
+    }
+}
+
+void processFeeding(BehaviorContext& ctx, int& plantEatenIndex, bool& ate) {
+    int idx = ctx.y * ctx.width + ctx.x;
+    Cell& cCell = const_cast<Cell&>(ctx.currentGrid[idx]);
+    
+    eatPlants(ctx, cCell, plantEatenIndex, ate);
+    if (!ate) {
+        eatCarrion(ctx, cCell, ate);
+    }
+}
+
+// ==========================================
+// 3. Вспомогательные функции мутации и размножения
+// ==========================================
+
+void mutateGene(Genes& genes, GeneId id, std::mt19937& rng, float mutability, float mutation_step, float replace_factor) {
+    float& val = genes[id];
+    float min_v = getGeneMin(id);
+    float max_v = getGeneMax(id);
+    float r1 = getRandFloat(rng);
+    
+    if (r1 < mutability * replace_factor) {
+        val = min_v + getRandFloat(rng) * (max_v - min_v);
+    } else {
+        float r2 = getRandFloat(rng);
+        if (r2 < mutability) {
+            float step = (getRandFloat(rng) - 0.5f) * 2.0f * (mutation_step * (max_v - min_v));
+            val = std::clamp(val + step, min_v, max_v);
+        }
+    }
+}
+
+void mutateGenes(Genes& childGenes, std::mt19937& rng, float mutation_step, float replace_factor) {
+    for (int i = 0; i < static_cast<int>(GeneId::Count); ++i) {
+        mutateGene(childGenes, static_cast<GeneId>(i), rng, childGenes.mutability, mutation_step, replace_factor);
+    }
+}
+
+void spawnChild(BehaviorContext& ctx, const Animal& child) {
+    int dx = (ctx.rng() % 3) - 1;
+    int dy = (ctx.rng() % 3) - 1;
+    int nIdx = ((ctx.y + dy + ctx.height) % ctx.height) * ctx.width + ((ctx.x + dx + ctx.width) % ctx.width);
+    
+    while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
+    if (!ctx.nextGrid[nIdx].animal.alive) {
+        ctx.nextGrid[nIdx].animal = child;
+    }
+    ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+}
+
+void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
+    if (ctx.animal.energy < maxEnergy * ctx.animal.genes.threshold) return;
+    
+    float repro_cost = ctx.animal.energy * 0.4f;
+    ctx.animal.energy -= repro_cost;
+    
+    Animal child = ctx.animal;
+    child.id = ctx.rng();
+    child.age = 0;
+    child.energy = repro_cost;
+    
+    mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
+    spawnChild(ctx, child);
+}
+
+// ==========================================
+// 4. Навигация и сканирование окружения
+// ==========================================
+
+struct MovementTarget {
+    int dx = 0;
+    int dy = 0;
+    bool valid = false;
+};
+
+bool isCellVisible(const BehaviorContext& ctx, float dist, int sight_range) {
+    if (dist > sight_range) return false;
+    float eff_sight_range = sight_range * (1.0f - ctx.veg_shadow);
+    return dist <= eff_sight_range;
+}
+
+float getHerbivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_see) {
+    float plants_energy = 0.0f;
+    for (const auto& p : tCell.plants) {
+        plants_energy += p.energy;
+    }
+    float score = plants_energy * (1.0f - ctx.animal.genes.dietBias) * 2.0f;
+    
+    if (can_see && tCell.animal.alive && tCell.animal.genes.dietBias > 0.4f) {
+        if (tCell.animal.genes.size > ctx.animal.genes.size * 1.1f) {
+            score -= tCell.animal.genes.size * 15.0f * (1.0f - ctx.animal.genes.dietBias);
+        }
+    }
+    return score;
+}
+
+float getCarnivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_see) {
+    float score = 0.0f;
+    if (can_see && tCell.animal.alive && tCell.animal.id != ctx.animal.id) {
+        if (tCell.animal.genes.size < ctx.animal.genes.size * 0.9f || ctx.animal.genes.power > tCell.animal.genes.power * 1.1f) {
+            score += tCell.animal.energy * ctx.animal.genes.dietBias * 3.0f;
+        } else {
+            score -= tCell.animal.genes.size * 5.0f * ctx.animal.genes.dietBias;
+        }
+    }
+    if (tCell.carrion > 0.0f) {
+        score += tCell.carrion * ctx.animal.genes.dietBias * 1.5f;
+    }
+    return score;
+}
+
+float getTargetScore(const BehaviorContext& ctx, const Cell& tCell, float d, bool can_see) {
+    if (ctx.animal.genes.dietBias < 0.5f) {
+        return getHerbivoreScore(ctx, tCell, can_see);
+    }
+    return getCarnivoreScore(ctx, tCell, can_see);
+}
+
+MovementTarget getDirectionToTarget(const BehaviorContext& ctx, int tx, int ty, float score) {
+    int diff_x = tx - ctx.x;
+    if (diff_x > ctx.width / 2) diff_x -= ctx.width;
+    else if (diff_x < -ctx.width / 2) diff_x += ctx.width;
+    
+    int diff_y = ty - ctx.y;
+    if (diff_y > ctx.height / 2) diff_y -= ctx.height;
+    else if (diff_y < -ctx.height / 2) diff_y += ctx.height;
+    
+    int sign = (score > 0.0f) ? 1 : -1;
+    MovementTarget target;
+    target.dx = (diff_x > 0) ? sign : ((diff_x < 0) ? -sign : 0);
+    target.dy = (diff_y > 0) ? sign : ((diff_y < 0) ? -sign : 0);
+    target.valid = true;
+    return target;
+}
+
+MovementTarget scanForTarget(const BehaviorContext& ctx) {
+    int r_sight = static_cast<int>(ctx.animal.genes.sight * 6.0f);
+    int r_smell = static_cast<int>(ctx.animal.genes.smell * 4.0f);
+    int max_r = std::max(r_sight, r_smell);
+    
+    if (max_r <= 0) return {0, 0, false};
+    
+    float best_score = -1e9f;
+    int best_tx = ctx.x, best_ty = ctx.y;
+    bool found = false;
+    
+    for (int o_dy = -max_r; o_dy <= max_r; ++o_dy) {
+        for (int o_dx = -max_r; o_dx <= max_r; ++o_dx) {
+            if (o_dx == 0 && o_dy == 0) continue;
+            
+            int tx = (ctx.x + o_dx + ctx.width) % ctx.width;
+            int ty = (ctx.y + o_dy + ctx.height) % ctx.height;
+            float d = std::max(std::abs(o_dx), std::abs(o_dy));
+            
+            bool can_see = isCellVisible(ctx, d, r_sight);
+            bool can_smell = (d <= r_smell);
+            
+            if (!can_see && !can_smell) continue;
+            
+            const Cell& tCell = ctx.currentGrid[ty * ctx.width + tx];
+            float score = getTargetScore(ctx, tCell, d, can_see);
+            if (score != 0.0f) {
+                score /= (d * d);
+                if (score > best_score) {
+                    best_score = score;
+                    best_tx = tx;
+                    best_ty = ty;
+                    found = true;
+                }
+            }
+        }
+    }
+    
+    if (!found) return {0, 0, false};
+    return getDirectionToTarget(ctx, best_tx, best_ty, best_score);
+}
+
+MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
+    if (ate && getRandFloat(ctx.rng) >= ctx.animal.genes.impulsivity) {
+        return {0, 0, true};
+    }
+    
+    MovementTarget target = scanForTarget(ctx);
+    if (target.valid) return target;
+    
+    MovementTarget random_target;
+    random_target.dx = (ctx.rng() % 3) - 1;
+    random_target.dy = (ctx.rng() % 3) - 1;
+    random_target.valid = true;
+    return random_target;
+}
+
+// ==========================================
+// 5. Движение, Бой и Коллизии
+// ==========================================
+
+int getMoveStepCount(const Animal& a, std::mt19937& rng) {
+    if (a.genes.speed <= 0.5f) return 1;
+    float extra_prob = (a.genes.speed - 0.5f) * 2.0f;
+    return (getRandFloat(rng) < extra_prob) ? 2 : 1;
+}
+
+void deductMoveEnergy(Animal& a, float speed) {
+    a.energy = std::max(0.0f, a.energy - (a.genes.size * 0.1f + 0.5f + speed * a.genes.size * 0.25f));
+}
+
+void addCarrion(BehaviorContext& ctx, int idx, float amount) {
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    ctx.nextGrid[idx].carrion += amount;
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float fertility) {
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    ctx.nextGrid[idx].carrion += carrion;
+    ctx.nextGrid[idx].fertility += fertility;
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& moved, bool& attacker_survived, bool& ultimate_moved, int& ultimate_nIdx) {
+    Animal prey = ctx.currentGrid[nIdx].animal;
+    float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
+    float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
+    
+    float dmg_att = ctx.animal.genes.power * ctx.animal.genes.size;
+    float dmg_def = 0.0f;
+    
+    if (getRandFloat(ctx.rng) < detect_prob && getRandFloat(ctx.rng) > prey.genes.impulsivity) {
+        dmg_def = prey.genes.power * prey.genes.size;
+    }
+    
+    bool prey_dead = dmg_att > prey.genes.size * 0.8f;
+    bool att_dead = dmg_def > ctx.animal.genes.size * 0.8f;
+    moved = true;
+    
+    if (prey_dead && !att_dead) {
+        ctx.animal.energy += prey.energy * 0.6f;
+        curr_x = nIdx % ctx.width;
+        curr_y = nIdx / ctx.width;
+        ultimate_nIdx = nIdx;
+        ultimate_moved = true;
+        addCarrion(ctx, nIdx, prey.energy * 0.2f);
+    } else if (!prey_dead && att_dead) {
+        attacker_survived = false;
+        int deathIdx = curr_y * ctx.width + curr_x;
+        addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, ctx.animal.energy * 0.2f);
+    } else if (prey_dead && att_dead) {
+        attacker_survived = false;
+        int deathIdx = curr_y * ctx.width + curr_x;
+        addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, 0.0f);
+        addCarrionAndFertility(ctx, nIdx, prey.energy * 0.8f, 0.0f);
+    } else {
+        moved = false;
+    }
+}
+
+void writeToBackupCell(BehaviorContext& ctx, int idx) {
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    if (!ctx.nextGrid[idx].animal.alive) {
+        ctx.nextGrid[idx].animal = ctx.animal;
+    } else {
+        ctx.nextGrid[idx].carrion += ctx.animal.energy * 0.8f;
+        ctx.nextGrid[idx].fertility += ctx.animal.energy * 0.2f;
+    }
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+void finalizeMovementPosition(BehaviorContext& ctx, bool ultimate_moved, int ultimate_nIdx) {
+    int orig_idx = ctx.y * ctx.width + ctx.x;
+    bool written = false;
+    
+    if (ultimate_moved) {
+        if (!ctx.nextGrid[ultimate_nIdx].lock.test_and_set(std::memory_order_acquire)) {
+            if (!ctx.nextGrid[ultimate_nIdx].animal.alive) {
+                ctx.nextGrid[ultimate_nIdx].animal = ctx.animal;
+                written = true;
+            }
+            ctx.nextGrid[ultimate_nIdx].lock.clear(std::memory_order_release);
+        }
+    }
+    
+    if (!written) {
+        writeToBackupCell(ctx, orig_idx);
+    }
+}
+
+void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
+    int curr_x = ctx.x, curr_y = ctx.y;
+    bool attacker_survived = true;
+    bool ultimate_moved = false;
+    int ultimate_nIdx = ctx.y * ctx.width + ctx.x;
+    
+    int max_steps = getMoveStepCount(ctx.animal, ctx.rng);
+    
+    for (int step = 0; step < max_steps; ++step) {
+        BehaviorContext step_ctx = ctx;
+        step_ctx.x = curr_x;
+        step_ctx.y = curr_y;
+        
+        MovementTarget target = selectMoveDirection(step_ctx, ate && (step == 0));
+        if (target.dx == 0 && target.dy == 0) break;
+        
+        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed);
+        if (ctx.animal.energy <= 0) {
+            attacker_survived = false;
+            int deathIdx = curr_y * ctx.width + curr_x;
+            float biomass_energy = ctx.animal.genes.size * 0.5f;
+            addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
+            break;
+        }
+        
+        int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
+        bool moved = false;
+        
+        if (ctx.animal.genes.dietBias > 0.0f && ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
+            handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+            if (!attacker_survived) break;
+        } else {
+            curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
+            curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
+            ultimate_nIdx = nIdx;
+            ultimate_moved = true;
+        }
+        
+        if (ctx.animal.energy >= ctx.animal.genes.size * 10.0f) {
+            ctx.animal.energy = ctx.animal.genes.size * 10.0f;
+            break;
+        }
+    }
+    
+    if (attacker_survived) {
+        finalizeMovementPosition(ctx, ultimate_moved, ultimate_nIdx);
+    }
+}
+
+void processAnimalLifecycle(BehaviorContext& ctx, int& plantEatenIndex) {
+    float maxEnergy = ctx.animal.genes.size * 10.0f;
+    processMetabolism(ctx);
+
+    if (isDead(ctx.animal, static_cast<int>(ctx.base_max_age))) {
+        handleDeath(ctx, maxEnergy);
+        return;
+    }
+
+    bool ate = false;
+    processFeeding(ctx, plantEatenIndex, ate);
+
+    ctx.animal.energy = std::max(0.0f, std::min(ctx.animal.energy, maxEnergy));
+    handleReproduction(ctx, maxEnergy);
+    performMovementAndCombat(ctx, ate);
+}
+
+// ==========================================
+// 6. Жизненный цикл растений
+// ==========================================
+
+void growPlant(PlantContext& ctx) {
+    ctx.plant.energy += (ctx.sunlight_base + ctx.currentCell.fertility) * ctx.plant.genes.power * (1.0f - ctx.plant_shadow);
+    ctx.plant.energy -= ctx.plant.genes.size * 0.01f;
+}
+
+void mutatePlantGenes(Genes& childGenes, std::mt19937& rng, float mutation_step, float replace_factor) {
+    for (int i = 0; i < static_cast<int>(GeneId::Count); ++i) {
+        GeneId id = static_cast<GeneId>(i);
+        if (getGeneDescriptors()[i].is_plant_applicable) {
+            mutateGene(childGenes, id, rng, childGenes.mutability, mutation_step, replace_factor);
+        }
+    }
+}
+
+void reproducePlant(PlantContext& ctx) {
+    float repro_cost = ctx.plant.energy * 0.4f;
+    ctx.plant.energy -= repro_cost;
+    
+    int dx = (ctx.rng() % 3) - 1;
+    int dy = (ctx.rng() % 3) - 1;
+    int nIdx = ((ctx.y + dy + ctx.height) % ctx.height) * ctx.width + ((ctx.x + dx + ctx.width) % ctx.width);
+    
+    while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
+    if (ctx.nextGrid[nIdx].plants.size() < 2) {
+        Plant child = ctx.plant;
+        child.energy = repro_cost;
+        mutatePlantGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
+        ctx.nextGrid[nIdx].plants.push_back(child);
+    }
+    ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+}
+
+void savePlant(PlantContext& ctx, int idx) {
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    if (ctx.nextGrid[idx].plants.size() < 2) {
+        ctx.nextGrid[idx].plants.push_back(ctx.plant);
+    }
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+void decomposePlant(PlantContext& ctx, int idx, float maxEnergy) {
+    while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    ctx.nextGrid[idx].fertility += maxEnergy * 0.1f;
+    ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+}
+
+void processPlant(PlantContext& ctx, int orig_idx) {
+    growPlant(ctx);
+    
+    float pMaxEnergy = ctx.plant.genes.size * 10.0f;
+    
+    if (ctx.plant.energy >= pMaxEnergy * ctx.plant.genes.threshold) {
+        reproducePlant(ctx);
+    }
+    
+    if (ctx.plant.energy > 0) {
+        savePlant(ctx, orig_idx);
+    } else {
+        decomposePlant(ctx, orig_idx, pMaxEnergy);
+    }
+}
+
+} // namespace
+
 Simulation::Simulation(const std::string& configFile) {
     std::ifstream f(configFile);
     nlohmann::json config;
@@ -55,7 +595,6 @@ Simulation::Simulation(const std::string& configFile) {
 }
 
 Simulation::~Simulation() {
-    // Автосохранение при выходе
     std::string save_path = saves_dir + "/save_" + session_id + "_tick" + std::to_string(tick) + ".bin";
     saveSnapshot(save_path);
 }
@@ -73,7 +612,7 @@ void Simulation::addAnimals(int count) {
             Animal a;
             a.alive = true;
             a.id = rng();
-            a.energy = a.genes.size * 10.0f * 0.5f; // При рождении Energy = MaxEnergy * 0.5
+            a.energy = a.genes.size * 10.0f * 0.5f;
             float rand_val = (float)(rng() % 100) / 100.0f;
             if (rand_val < initial_herbivore_ratio) {
                 a.genes.dietBias = (float)(rng() % 30) / 100.0f;
@@ -95,9 +634,6 @@ void Simulation::addPlants(int count) {
             p.alive = true;
             p.energy = p.genes.size * 10.0f * 0.5f;
             (*currentGrid)[idx].plants.push_back(p);
-            
-            // ВАЖНО: Добавляем удобрение при искусственной высадке, 
-            // иначе на поздних этапах игры ростки умрут от голода
             (*currentGrid)[idx].fertility += 0.5f;
         }
     }
@@ -108,8 +644,8 @@ void Simulation::update() {
         (*nextGrid)[idx].plants.clear();
         (*nextGrid)[idx].animal.alive = false;
         (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
-        (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f; // Carrion разлагается 1% в такт
-        (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f; // 1% переходит в плодородие
+        (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f;
+        (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f;
         (*nextGrid)[idx].lock.clear();
         });
 
@@ -122,8 +658,6 @@ void Simulation::update() {
 
     std::swap(currentGrid, nextGrid);
     tick++;
-    
-    // Автоматическая запись кадров визуализации
 
     if (record_interval > 0 && tick % record_interval == 0) {
         std::string frame_path = records_dir + "/" + session_id + "/frame_" + std::to_string(tick) + ".bin";
@@ -135,278 +669,35 @@ void Simulation::processCell(int x, int y, std::mt19937& rng) {
     int idx = y * width + x;
     Cell& cCell = (*currentGrid)[idx];
 
-    // Подсчет растительной тени (vegetation_shadow) для зрения
     float sum_plant_size = 0.0f;
     for (const auto& p : cCell.plants) sum_plant_size += p.genes.size;
     float veg_shadow = std::min(1.0f, sum_plant_size / 10.0f);
-    float plant_shadow = std::min(1.0f, sum_plant_size / 15.0f); // MaxShadowConst = 15
+    float plant_shadow = std::min(1.0f, sum_plant_size / 15.0f);
 
     int plantEatenIndex = -1;
 
-    // ================== ЖИВОТНЫЕ ==================
     if (cCell.animal.alive) {
-        Animal a = cCell.animal;
-        float maxEnergy = a.genes.size * 10.0f;
+        BehaviorContext ctx {
+            cCell.animal, x, y, width, height,
+            *currentGrid, *nextGrid, rng,
+            sunlight_base, fertility_decay, mutation_step, replace_factor,
+            static_cast<float>(maxAge), veg_shadow, plant_shadow
+        };
 
-        a.age++;
-        int animalMaxAge = this->maxAge + static_cast<int>(a.genes.size * 20);
-
-        // Базовый расход энергии по формуле из ТЗ
-        a.energy -= (a.genes.size * 0.05f + (a.genes.sight + a.genes.smell) * 0.2f + 0.3f);
-
-        if (a.energy > 0 && a.age < animalMaxAge) {
-
-            float HerbEff = 0.8f - 0.6f * a.genes.dietBias;
-            float CarnEff = 0.2f + 0.6f * a.genes.dietBias;
-            bool ate = false;
-
-            // --- Питание растениями ---
-            if (a.genes.dietBias < 1.0f && !cCell.plants.empty() && HerbEff > 0.0f) {
-                int target_p = 0;
-                // С вероятностью Impulsivity выбирается случайное, иначе оптимальное
-                if (cCell.plants.size() > 1 && (float)(rng() % 100) / 100.0f > a.genes.impulsivity) {
-                    float max_val = -1.0f;
-                    for (size_t i = 0; i < cCell.plants.size(); ++i) {
-                        float val = cCell.plants[i].energy * HerbEff;
-                        if (val > max_val) { max_val = val; target_p = i; }
-                    }
-                }
-                else if (cCell.plants.size() > 1) {
-                    target_p = rng() % cCell.plants.size();
-                }
-
-                a.energy += cCell.plants[target_p].energy * HerbEff;
-                plantEatenIndex = target_p;
-                ate = true;
-            }
-            // --- Питание мясом (carrion) ---
-            else if (a.genes.dietBias > 0.0f && cCell.carrion > 0.0f && CarnEff > 0.0f) {
-                float eatAmount = std::min({ CarnEff * cCell.carrion, maxEnergy - a.energy, cCell.carrion });
-                if (eatAmount > 0.0f) {
-                    a.energy += eatAmount;
-                    while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-                    (*nextGrid)[idx].carrion = std::max(0.0f, (*nextGrid)[idx].carrion - eatAmount);
-                    (*nextGrid)[idx].lock.clear(std::memory_order_release);
-                    ate = true;
-                }
-            }
-
-            a.energy = std::min(a.energy, maxEnergy);
-
-            // --- Размножение ---
-            if (a.energy >= maxEnergy * a.genes.threshold) {
-                float repro_cost = a.energy * 0.4f; // Родитель теряет 40% текущей энергии
-                a.energy -= repro_cost;
-
-                Animal child = a;
-                child.id = rng();
-                child.age = 0;
-                child.energy = repro_cost; // Потомку передается эта энергия
-
-                auto mutate_gene = [&](float& gene, float min_v, float max_v) {
-                    float r1 = (float)(rng() % 1000) / 1000.0f;
-                    if (r1 < child.genes.mutability * replace_factor) {
-                        gene = min_v + ((float)(rng() % 1000) / 1000.0f) * (max_v - min_v);
-                    }
-                    else {
-                        float r2 = (float)(rng() % 1000) / 1000.0f;
-                        if (r2 < child.genes.mutability) {
-                            float step = ((float)(rng() % 1000) / 1000.0f - 0.5f) * 2.0f * (mutation_step * (max_v - min_v));
-                            gene = std::clamp(gene + step, min_v, max_v);
-                        }
-                    }
-                    };
-
-                mutate_gene(child.genes.size, 0.1f, 10.0f);
-                mutate_gene(child.genes.speed, 0.0f, 1.0f);
-                mutate_gene(child.genes.power, 0.1f, 2.0f);
-                mutate_gene(child.genes.threshold, 0.3f, 0.9f);
-                mutate_gene(child.genes.mutability, 0.05f, 0.5f);
-                mutate_gene(child.genes.dietBias, 0.0f, 1.0f);
-                mutate_gene(child.genes.impulsivity, 0.0f, 1.0f);
-                mutate_gene(child.genes.sight, 0.0f, 1.0f);
-                mutate_gene(child.genes.smell, 0.0f, 1.0f);
-
-                int dx = (rng() % 3) - 1;
-                int dy = (rng() % 3) - 1;
-                int nIdx = ((y + dy + height) % height) * width + ((x + dx + width) % width);
-
-                if (!(*nextGrid)[nIdx].lock.test_and_set(std::memory_order_acquire)) {
-                    if (!(*nextGrid)[nIdx].animal.alive) (*nextGrid)[nIdx].animal = child;
-                    (*nextGrid)[nIdx].lock.clear(std::memory_order_release);
-                }
-            }
-
-            // --- Движение и Охота ---
-            int dx = 0, dy = 0;
-            // Если поел, может остаться с вероятностью (1 - Impulsivity)
-            if (!ate || (float)(rng() % 100) / 100.0f < a.genes.impulsivity) {
-                dx = (rng() % 3) - 1;
-                dy = (rng() % 3) - 1;
-            }
-
-            int nIdx = ((y + dy + height) % height) * width + ((x + dx + width) % width);
-
-            if (dx != 0 || dy != 0) {
-                // Стоимость движения: Size * 0.1 + 0.5
-                a.energy -= (a.genes.size * 0.1f + 0.5f);
-            }
-
-            if (a.energy > 0) {
-                bool attacker_survived = true;
-                bool moved = false;
-
-                // Проверка боя (если хищник/всеядный шагнул на клетку с другим животным)
-                if ((dx != 0 || dy != 0) && a.genes.dietBias > 0.0f && (*currentGrid)[nIdx].animal.alive && (*currentGrid)[nIdx].animal.id != a.id) {
-                    Animal prey = (*currentGrid)[nIdx].animal;
-
-                    float prey_sight_eff = prey.genes.sight * (1.0f - veg_shadow);
-                    float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
-
-                    // ИСПРАВЛЕНО: Урон теперь = Сила * Масса. Хищники смогут пробивать крупных травоядных.
-                    float dmg_att = a.genes.power * a.genes.size;
-                    float dmg_def = 0.0f;
-
-                    // Жертва контратакует, если обнаружила и не сработала импульсивность
-                    if ((float)(rng() % 100) / 100.0f < detect_prob && (float)(rng() % 100) / 100.0f > prey.genes.impulsivity) {
-                        // ИСПРАВЛЕНО: Урон в защите также зависит от массы
-                        dmg_def = prey.genes.power * prey.genes.size;
-                    }
-
-                    bool prey_dead = dmg_att > prey.genes.size * 0.8f;
-                    bool att_dead = dmg_def > a.genes.size * 0.8f;
-
-                    moved = true; // Считаем действие перемещения/боя совершенным
-
-                    if (prey_dead && !att_dead) {
-                        a.energy += prey.energy * 0.6f;
-                        while ((*nextGrid)[nIdx].lock.test_and_set(std::memory_order_acquire));
-                        (*nextGrid)[nIdx].carrion += prey.energy * 0.2f;
-                        // Атакующий занимает клетку убитой жертвы
-                        if (!(*nextGrid)[nIdx].animal.alive) (*nextGrid)[nIdx].animal = a;
-                        (*nextGrid)[nIdx].lock.clear(std::memory_order_release);
-                    }
-                    else if (!prey_dead && att_dead) {
-                        attacker_survived = false;
-                        while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-                        (*nextGrid)[idx].carrion += (a.energy) * 0.8f;
-                        (*nextGrid)[idx].fertility += (a.energy) * 0.2f;
-                        (*nextGrid)[idx].lock.clear(std::memory_order_release);
-                    }
-                    else if (prey_dead && att_dead) {
-                        attacker_survived = false;
-                        while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-                        (*nextGrid)[idx].carrion += (a.energy) * 0.8f;
-                        (*nextGrid)[idx].lock.clear(std::memory_order_release);
-
-                        while ((*nextGrid)[nIdx].lock.test_and_set(std::memory_order_acquire));
-                        (*nextGrid)[nIdx].carrion += (prey.energy) * 0.8f;
-                        (*nextGrid)[nIdx].lock.clear(std::memory_order_release);
-                    }
-                    else {
-                        // Оба выжили: атакующий не может занять клетку, остается на своей
-                        moved = false;
-                    }
-                }
-
-                // Обычное перемещение, если боя не было или он закончился ничьей (moved = false)
-                if (attacker_survived && !moved && (dx != 0 || dy != 0)) {
-                    if (!(*nextGrid)[nIdx].lock.test_and_set(std::memory_order_acquire)) {
-                        if (!(*nextGrid)[nIdx].animal.alive) {
-                            (*nextGrid)[nIdx].animal = a;
-                            moved = true;
-                        }
-                        (*nextGrid)[nIdx].lock.clear(std::memory_order_release);
-                    }
-                }
-
-                // Если не двигался или движение не удалось
-                if (attacker_survived && !moved) {
-                    while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-                    if (!(*nextGrid)[idx].animal.alive) (*nextGrid)[idx].animal = a;
-                    (*nextGrid)[idx].lock.clear(std::memory_order_release);
-                }
-
-            }
-            else {
-                // Смерть от истощения при попытке двигаться
-                while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-                (*nextGrid)[idx].carrion += maxEnergy * 0.2f;
-                (*nextGrid)[idx].fertility += maxEnergy * 0.2f;
-                (*nextGrid)[idx].lock.clear(std::memory_order_release);
-            }
-
-        }
-        else {
-            // Смерть от старости или начального голода
-            while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-            (*nextGrid)[idx].carrion += maxEnergy * 0.2f;
-            (*nextGrid)[idx].fertility += maxEnergy * 0.2f;
-            (*nextGrid)[idx].lock.clear(std::memory_order_release);
-        }
+        processAnimalLifecycle(ctx, plantEatenIndex);
     }
 
-    // ================== РАСТЕНИЯ ==================
     for (size_t i = 0; i < cCell.plants.size(); ++i) {
         if (plantEatenIndex == (int)i) continue;
 
         Plant p = cCell.plants[i];
+        PlantContext pCtx {
+            p, x, y, width, height,
+            cCell, *nextGrid, rng,
+            sunlight_base, plant_shadow, mutation_step, replace_factor
+        };
 
-        // Energy_gain = (Sunlight + Fertility) * Power * (1 - shadow)
-        p.energy += (sunlight_base + cCell.fertility) * p.genes.power * (1.0f - plant_shadow);
-        p.energy -= p.genes.size * 0.01f;
-
-        float pMaxEnergy = p.genes.size * 10.0f;
-
-        if (p.energy >= pMaxEnergy * p.genes.threshold) {
-            float repro_cost = p.energy * 0.4f;
-            p.energy -= repro_cost;
-
-            int dx = (rng() % 3) - 1;
-            int dy = (rng() % 3) - 1;
-            int nIdx = ((y + dy + height) % height) * width + ((x + dx + width) % width);
-
-            while ((*nextGrid)[nIdx].lock.test_and_set(std::memory_order_acquire));
-            if ((*nextGrid)[nIdx].plants.size() < 2) {
-                Plant child = p;
-                child.energy = repro_cost;
-
-                auto mutate_gene = [&](float& gene, float min_v, float max_v) {
-                    float r1 = (float)(rng() % 1000) / 1000.0f;
-                    if (r1 < child.genes.mutability * replace_factor) {
-                        gene = min_v + ((float)(rng() % 1000) / 1000.0f) * (max_v - min_v);
-                    }
-                    else {
-                        float r2 = (float)(rng() % 1000) / 1000.0f;
-                        if (r2 < child.genes.mutability) {
-                            float step = ((float)(rng() % 1000) / 1000.0f - 0.5f) * 2.0f * (mutation_step * (max_v - min_v));
-                            gene = std::clamp(gene + step, min_v, max_v);
-                        }
-                    }
-                    };
-                mutate_gene(child.genes.size, 0.1f, 10.0f);
-                mutate_gene(child.genes.power, 0.1f, 2.0f);
-                mutate_gene(child.genes.threshold, 0.3f, 0.9f);
-                mutate_gene(child.genes.mutability, 0.05f, 0.5f);
-
-                (*nextGrid)[nIdx].plants.push_back(child);
-            }
-            (*nextGrid)[nIdx].lock.clear(std::memory_order_release);
-        }
-
-        if (p.energy > 0) {
-            while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-            if ((*nextGrid)[idx].plants.size() < 2) {
-                (*nextGrid)[idx].plants.push_back(p);
-            }
-            (*nextGrid)[idx].lock.clear(std::memory_order_release);
-        }
-        else {
-            // 10% энергии растения возвращается в плодородие клетки
-            while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
-            (*nextGrid)[idx].fertility += pMaxEnergy * 0.1f;
-            (*nextGrid)[idx].lock.clear(std::memory_order_release);
-        }
+        processPlant(pCtx, idx);
     }
 }
 
@@ -467,38 +758,39 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
 }
 
 std::map<std::string, GeneStats> Simulation::getGeneStatistics() const {
-    std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age;
+    std::vector<std::vector<float>> gene_values(static_cast<size_t>(GeneId::Count));
+    std::vector<float> energies, ages;
+
     for (const auto& cell : *currentGrid) {
         if (cell.animal.alive) {
-            const auto& g = cell.animal.genes;
-            diet.push_back(g.dietBias);
-            size.push_back(g.size);
-            speed.push_back(g.speed);
-            power.push_back(g.power);
-            threshold.push_back(g.threshold);
-            mutab.push_back(g.mutability);
-            impuls.push_back(g.impulsivity);
-            sight.push_back(g.sight);
-            smell.push_back(g.smell);
-            energy.push_back(cell.animal.energy);
-            age.push_back(static_cast<float>(cell.animal.age));
+            for (size_t i = 0; i < static_cast<size_t>(GeneId::Count); ++i) {
+                gene_values[i].push_back(cell.animal.genes[static_cast<GeneId>(i)]);
+            }
+            energies.push_back(cell.animal.energy);
+            ages.push_back(static_cast<float>(cell.animal.age));
         }
     }
 
     auto calc = [](std::vector<float>& vec) -> GeneStats {
-        if (vec.empty()) return { 0, 0, 0 };
+        if (vec.empty()) return { 0.0f, 0.0f, 0.0f };
         std::sort(vec.begin(), vec.end());
         return { vec.front(), vec.back(), vec[vec.size() / 2] };
-        };
-
-    return {
-        {"1. Diet (0=H, 1=C)", calc(diet)}, {"2. Size", calc(size)},
-        {"3. Speed", calc(speed)},          {"4. Power", calc(power)},
-        {"5. Threshold", calc(threshold)},  {"6. Mutability", calc(mutab)},
-        {"7. Impulsivity", calc(impuls)},   {"8. Sight", calc(sight)},
-        {"9. Smell", calc(smell)},          {"~ Energy", calc(energy)},
-        {"~ Age", calc(age)}
     };
+
+    std::map<std::string, GeneStats> stats;
+    stats["1. Diet (0=H, 1=C)"] = calc(gene_values[static_cast<size_t>(GeneId::DietBias)]);
+    stats["2. Size"]            = calc(gene_values[static_cast<size_t>(GeneId::Size)]);
+    stats["3. Speed"]           = calc(gene_values[static_cast<size_t>(GeneId::Speed)]);
+    stats["4. Power"]           = calc(gene_values[static_cast<size_t>(GeneId::Power)]);
+    stats["5. Threshold"]       = calc(gene_values[static_cast<size_t>(GeneId::Threshold)]);
+    stats["6. Mutability"]      = calc(gene_values[static_cast<size_t>(GeneId::Mutability)]);
+    stats["7. Impulsivity"]     = calc(gene_values[static_cast<size_t>(GeneId::Impulsivity)]);
+    stats["8. Sight"]           = calc(gene_values[static_cast<size_t>(GeneId::Sight)]);
+    stats["9. Smell"]           = calc(gene_values[static_cast<size_t>(GeneId::Smell)]);
+    stats["~ Energy"]           = calc(energies);
+    stats["~ Age"]              = calc(ages);
+
+    return stats;
 }
 
 void Simulation::restart(const std::string& configFile) {
