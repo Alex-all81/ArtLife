@@ -56,7 +56,6 @@ private:
         VIEW_CLASSIC = 0,
         VIEW_ANIMALS_ONLY,
         VIEW_PLANTS_ONLY,
-        VIEW_PLANT_DENSITY,
         VIEW_HEATMAP_ENERGY,
         VIEW_HEATMAP_FERTILITY,
         VIEW_HEATMAP_AGE,

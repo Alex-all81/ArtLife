@@ -102,35 +102,52 @@ void GUI::initViewHandlers() {
         viewHandlers.push_back(h);
     }
 
-    // 2. VIEW_PLANTS_ONLY
+    // 2. VIEW_PLANTS_ONLY & DENSITY
     {
         ViewModeHandler h;
-        h.name = "Plants Only";
-        h.textLegend = "Green: Plants | Gray: Fertility";
+        h.name = "Plants & Density";
+        h.hasGradient = true;
+        h.textLegend = "Green: Plants (intensity shows density) | Gray: Fertility";
+        h.gradientMinLabel = "0 plants";
+        h.gradientMaxLabel = "10+ plants";
+        
         h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
             if (cell.plant_count > 0) {
-                return 0xFF00FF00;
+                float val = std::min((float)cell.plant_count / 10.0f, 1.0f);
+                return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             } else {
                 int fertility_val = static_cast<int>(cell.fertility * 50.0f);
                 uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
                 return 0xFF000000 | (f << 16) | (f << 8) | f;
             }
         };
-        viewHandlers.push_back(h);
-    }
-
-    // 3. VIEW_PLANT_DENSITY
-    {
-        ViewModeHandler h;
-        h.name = "Plant Density";
-        h.textLegend = "Intensity shows the number of plants in the cell";
-        h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
-            if (cell.plant_count > 0) {
-                float val = std::min((float)cell.plant_count / 10.0f, 1.0f);
-                return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
-            }
-            return 0xFF000000;
+        
+        h.getHeatmapValue = [](const Cell& cell, const Simulation&) -> float {
+            return std::min((float)cell.plant_count / 10.0f, 1.0f);
         };
+        
+        h.getColor = [](float val) -> uint32_t {
+            return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
+        };
+        
+        h.drawCustomGradient = [](ImDrawList* draw_list, ImVec2 p, float width, float height) {
+            float stepW = width / 10.0f;
+            for (int i = 0; i < 10; ++i) {
+                float val = (i + 1) / 10.0f;
+                uint32_t col = 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
+                draw_list->AddRectFilled(ImVec2(p.x + i * stepW, p.y), ImVec2(p.x + (i + 1) * stepW, p.y + height), col);
+            }
+        };
+        
+        h.drawTooltip = [](float val) {
+            int count = std::clamp(static_cast<int>(val * 10.0f), 0, 10);
+            if (count == 10) {
+                ImGui::Text("Density: 10+ plants per cell");
+            } else {
+                ImGui::Text("Density: %d plant%s per cell", count, count == 1 ? "" : "s");
+            }
+        };
+        
         viewHandlers.push_back(h);
     }
 
@@ -801,7 +818,7 @@ void GUI::renderImGui() {
     ImGui::Separator();
 
     const char* viewModes[] = {
-        "Classic (Both)", "Animals Only", "Plants Only", "Plant Density",
+        "Classic (Both)", "Animals Only", "Plants & Density",
         "Heatmap: Energy",  "Heatmap: Fertility",  "Heatmap: Age", "Heatmap: Diet", "Heatmap: Size", "Heatmap: Speed",
         "Heatmap: Power", "Heatmap: Threshold", "Heatmap: Mutability", "Heatmap: Impulsivity",
         "Heatmap: Sight", "Heatmap: Smell", "Heatmap: Social", "Heatmap: Altruism", "Species/Clans"
