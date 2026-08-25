@@ -11,6 +11,23 @@
 #include <queue>
 #include <functional>
 
+struct ImDrawList;
+struct ImVec2;
+
+struct ViewModeHandler {
+    std::string name;
+    bool hasGradient = false;
+    std::string textLegend;
+    std::string gradientMinLabel;
+    std::string gradientMaxLabel;
+
+    std::function<float(const Cell&, const Simulation&)> getHeatmapValue;
+    std::function<uint32_t(float)> getColor;
+    std::function<uint32_t(const Cell&, const Simulation&)> getCellColor;
+    std::function<void(float)> drawTooltip;
+    std::function<void(ImDrawList*, ImVec2, float, float)> drawCustomGradient;
+};
+
 class GUI {
 public:
     GUI(Simulation& sim);
@@ -23,6 +40,9 @@ private:
     SDL_Window* window;
     SDL_GLContext gl_context;
     
+    std::vector<ViewModeHandler> viewHandlers;
+    void initViewHandlers();
+
     void renderImGui();
     uint32_t getHeatmapColor(float value); 
     void drawLegend(); 

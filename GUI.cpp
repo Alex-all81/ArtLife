@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <sstream>
 
 GUI::GUI(Simulation& sim) : simulation(sim) {
     SDL_Init(SDL_INIT_VIDEO);
@@ -36,9 +37,300 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     ui_replace = sim.replace_factor;
 
     snapGrid = simulation.getGrid();
+    initViewHandlers();
     
     simRunning = true;
     simThread = std::thread(&GUI::simLoop, this);
+}
+
+void GUI::initViewHandlers() {
+    viewHandlers.clear();
+
+    auto getDietColor = [](float diet) -> uint32_t {
+        uint8_t r, g, b;
+        if (diet < 0.5f) {
+            float t = diet * 2.0f; 
+            r = static_cast<uint8_t>(t * 255.0f);
+            g = static_cast<uint8_t>(t * 255.0f);
+            b = static_cast<uint8_t>((1.0f - t) * 255.0f);
+        } else {
+            float t = (diet - 0.5f) * 2.0f; 
+            r = 255;
+            g = static_cast<uint8_t>((1.0f - t) * 255.0f);
+            b = 0;
+        }
+        return 0xFF000000 | (b << 16) | (g << 8) | r;
+    };
+
+    auto getSpeciesColor = [](uint8_t signature) -> uint32_t {
+        float h = (signature / 32.0f) * 360.0f;
+        float r, g, b;
+        ImGui::ColorConvertHSVtoRGB(h / 360.0f, 0.8f, 0.9f, r, g, b);
+        return 0xFF000000 | (static_cast<uint8_t>(b * 255) << 16) | (static_cast<uint8_t>(g * 255) << 8) | static_cast<uint8_t>(r * 255);
+    };
+
+    // 0. VIEW_CLASSIC
+    {
+        ViewModeHandler h;
+        h.name = "Classic (Both)";
+        h.textLegend = "Blue: Herbivore | Yellow: Omnivore | Red: Carnivore\nGreen: Plants | Gray: Fertility";
+        h.getCellColor = [getDietColor](const Cell& cell, const Simulation&) -> uint32_t {
+            if (cell.animal.alive) {
+                return getDietColor(cell.animal.genes.dietBias);
+            } else if (!cell.plants.empty()) {
+                return 0xFF00FF00;
+            } else {
+                int fertility_val = static_cast<int>(cell.fertility * 50.0f);
+                uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
+                return 0xFF000000 | (f << 16) | (f << 8) | f;
+            }
+        };
+        viewHandlers.push_back(h);
+    }
+
+    // 1. VIEW_ANIMALS_ONLY
+    {
+        ViewModeHandler h;
+        h.name = "Animals Only";
+        h.textLegend = "Blue: Herbivore | Yellow: Omnivore | Red: Carnivore";
+        h.getCellColor = [getDietColor](const Cell& cell, const Simulation&) -> uint32_t {
+            if (cell.animal.alive) {
+                return getDietColor(cell.animal.genes.dietBias);
+            }
+            return 0xFF000000;
+        };
+        viewHandlers.push_back(h);
+    }
+
+    // 2. VIEW_PLANTS_ONLY
+    {
+        ViewModeHandler h;
+        h.name = "Plants Only";
+        h.textLegend = "Green: Plants | Gray: Fertility";
+        h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
+            if (!cell.plants.empty()) {
+                return 0xFF00FF00;
+            } else {
+                int fertility_val = static_cast<int>(cell.fertility * 50.0f);
+                uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
+                return 0xFF000000 | (f << 16) | (f << 8) | f;
+            }
+        };
+        viewHandlers.push_back(h);
+    }
+
+    // 3. VIEW_PLANT_DENSITY
+    {
+        ViewModeHandler h;
+        h.name = "Plant Density";
+        h.textLegend = "Intensity shows the number of plants in the cell";
+        h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
+            if (!cell.plants.empty()) {
+                float val = std::min((float)cell.plants.size() / 2.0f, 1.0f);
+                return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
+            }
+            return 0xFF000000;
+        };
+        viewHandlers.push_back(h);
+    }
+
+    auto addHeatmap = [&](const std::string& name, const std::string& minLabel, const std::string& maxLabel,
+                          std::function<float(const Cell&, const Simulation&)> getVal,
+                          std::function<void(float)> tooltipRenderer) {
+        ViewModeHandler h;
+        h.name = name;
+        h.hasGradient = true;
+        h.gradientMinLabel = minLabel;
+        h.gradientMaxLabel = maxLabel;
+        h.getHeatmapValue = getVal;
+        h.getColor = [this](float val) { return getHeatmapColor(val); };
+        h.drawTooltip = tooltipRenderer;
+        viewHandlers.push_back(h);
+    };
+
+    // 4. VIEW_HEATMAP_ENERGY
+    addHeatmap("Heatmap: Energy", "0%", "100%",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.energy / (cell.animal.genes.size * 10.0f);
+        },
+        [](float val) { ImGui::Text("Value: %.1f %%", val * 100.0f); }
+    );
+
+    // 5. VIEW_HEATMAP_FERTILITY
+    addHeatmap("Heatmap: Fertility", "0.0", "255.0",
+        [](const Cell& cell, const Simulation&) {
+            return cell.fertility / 255.0f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 255.0f); }
+    );
+
+    // 6. VIEW_HEATMAP_AGE
+    addHeatmap("Heatmap: Age", "0%", "100%",
+        [](const Cell& cell, const Simulation& sim) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.age / (sim.maxAge + cell.animal.genes.size * 20.0f);
+        },
+        [](float val) { ImGui::Text("Value: %.1f %%", val * 100.0f); }
+    );
+
+    // 7. VIEW_HEATMAP_DIET
+    {
+        ViewModeHandler h;
+        h.name = "Heatmap: Diet";
+        h.hasGradient = true;
+        h.gradientMinLabel = "Herbivore";
+        h.gradientMaxLabel = "Carnivore";
+        h.getHeatmapValue = [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.dietBias;
+        };
+        h.getColor = [getDietColor](float val) { return getDietColor(val); };
+        h.drawTooltip = [](float val) { ImGui::Text("Value: %.2f", val); };
+        viewHandlers.push_back(h);
+    }
+
+    // 8. VIEW_HEATMAP_SIZE
+    addHeatmap("Heatmap: Size", "0.0", "10.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.size / 10.0f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 10.0f); }
+    );
+
+    // 9. VIEW_HEATMAP_SPEED
+    addHeatmap("Heatmap: Speed", "0.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.speed;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val); }
+    );
+
+    // 10. VIEW_HEATMAP_POWER
+    addHeatmap("Heatmap: Power", "0.0", "2.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.power / 2.0f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 2.0f); }
+    );
+
+    // 11. VIEW_HEATMAP_THRESHOLD
+    addHeatmap("Heatmap: Threshold", "0.3", "0.9",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return (cell.animal.genes.threshold - 0.3f) / 0.6f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 0.6f + 0.3f); }
+    );
+
+    // 12. VIEW_HEATMAP_MUTABILITY
+    addHeatmap("Heatmap: Mutability", "0.05", "0.5",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return (cell.animal.genes.mutability - 0.05f) / 0.45f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 0.45f + 0.05f); }
+    );
+
+    // 13. VIEW_HEATMAP_IMPULSIVITY
+    addHeatmap("Heatmap: Impulsivity", "0.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.impulsivity;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val); }
+    );
+
+    // 14. VIEW_HEATMAP_SIGHT
+    addHeatmap("Heatmap: Sight", "0.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.sight;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val); }
+    );
+
+    // 15. VIEW_HEATMAP_SMELL
+    addHeatmap("Heatmap: Smell", "0.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.smell;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val); }
+    );
+
+    // 16. VIEW_HEATMAP_SOCIAL
+    addHeatmap("Heatmap: Social", "-1.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return (cell.animal.genes.socialBias + 1.0f) / 2.0f;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val * 2.0f - 1.0f); }
+    );
+
+    // 17. VIEW_HEATMAP_ALTRUISM
+    addHeatmap("Heatmap: Altruism", "0.0", "1.0",
+        [](const Cell& cell, const Simulation&) {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.genes.altruism;
+        },
+        [](float val) { ImGui::Text("Value: %.2f", val); }
+    );
+
+    // 18. VIEW_SPECIES
+    {
+        ViewModeHandler h;
+        h.name = "Species/Clans";
+        h.hasGradient = true;
+        h.textLegend = "Different colors correspond to unique genetic Species/Clans (calculated from Diet, Size and SocialBias)";
+        h.gradientMinLabel = "Clan 0";
+        h.gradientMaxLabel = "Clan 31";
+        
+        h.getCellColor = [getSpeciesColor](const Cell& cell, const Simulation&) -> uint32_t {
+            if (cell.animal.alive) {
+                return getSpeciesColor(cell.animal.species_signature);
+            }
+            return 0xFF000000;
+        };
+        
+        h.getHeatmapValue = [](const Cell& cell, const Simulation&) -> float {
+            if (!cell.animal.alive) return -1.0f;
+            return cell.animal.species_signature / 32.0f;
+        };
+        
+        h.getColor = [getSpeciesColor](float val) -> uint32_t {
+            int sig = std::clamp(static_cast<int>(val * 32.0f), 0, 31);
+            return getSpeciesColor(sig);
+        };
+        
+        h.drawCustomGradient = [getSpeciesColor](ImDrawList* draw_list, ImVec2 p, float width, float height) {
+            float stepW = width / 32.0f;
+            for (int i = 0; i < 32; ++i) {
+                uint32_t col = getSpeciesColor(i);
+                draw_list->AddRectFilled(ImVec2(p.x + i * stepW, p.y), ImVec2(p.x + (i + 1) * stepW, p.y + height), col);
+            }
+        };
+        
+        h.drawTooltip = [](float val) {
+            int sig = std::clamp(static_cast<int>(val * 32.0f), 0, 31);
+            int dietBin = (sig >> 3) & 0x3;
+            int sizeBin = (sig >> 1) & 0x3;
+            int socialBin = sig & 0x1;
+            
+            ImGui::Text("Clan ID: %d", sig);
+            const char* diets[] = {"Herbivore", "Mostly Herbivore", "Mostly Carnivore", "Carnivore"};
+            const char* sizes[] = {"Small", "Medium", "Large", "Huge"};
+            
+            ImGui::Text("Diet Bias: %s", diets[dietBin]);
+            ImGui::Text("Size: %s", sizes[sizeBin]);
+            ImGui::Text("Social Bias: %s", socialBin ? "Social / Pack" : "Solitary");
+        };
+        
+        viewHandlers.push_back(h);
+    }
 }
 
 GUI::~GUI() {
@@ -150,87 +442,74 @@ uint32_t GUI::getHeatmapColor(float value) {
 }
 
 void GUI::drawLegend() {
-    ImGui::Text("Legend:");    
-    if(currentViewMode < VIEW_HEATMAP_ENERGY) {
-        ImGui::BulletText("Blue: Herbivore | Yellow: Omnivore | Red: Carnivore");
-        ImGui::BulletText("Green: Plants | Gray: Fertility");
-    } else if (currentViewMode == VIEW_SPECIES) {
-        ImGui::BulletText("Each unique color corresponds to a distinct genetic Clan/Species");
-        ImGui::BulletText("Colors represent Diet, Size, and Social tendencies");
-    } else if (currentViewMode >= VIEW_HEATMAP_ENERGY) {
-        
-        // Определяем текст для краев шкалы (минимум и максимум)
-        std::string low_text = "0.0";
-        std::string high_text = "1.0";
-        switch(currentViewMode) {
-            case VIEW_HEATMAP_ENERGY: 
-            case VIEW_HEATMAP_AGE:       low_text = "0%";   high_text = "100%";  break;
-            case VIEW_HEATMAP_FERTILITY: low_text = "0.0";  high_text = "255.0"; break;
-            case VIEW_HEATMAP_SIZE:      low_text = "0.0";  high_text = "10.0";  break;
-            case VIEW_HEATMAP_POWER:     low_text = "0.0";  high_text = "2.0";   break;
-            case VIEW_HEATMAP_THRESHOLD: low_text = "0.3";  high_text = "0.9";   break;
-            case VIEW_HEATMAP_MUTABILITY:low_text = "0.0";  high_text = "0.5";   break;
-            case VIEW_HEATMAP_SOCIAL:    low_text = "-1.0"; high_text = "1.0";   break;
-            case VIEW_HEATMAP_ALTRUISM:  low_text = "0.0";  high_text = "1.0";   break;
-        }
+    ImGui::Text("Legend:");
 
-        ImGui::Text("%s", low_text.c_str());
+    if (currentViewMode < 0 || currentViewMode >= (int)viewHandlers.size()) return;
+    const auto& handler = viewHandlers[currentViewMode];
+
+    // Always show the text legend if it exists
+    if (!handler.textLegend.empty()) {
+        std::stringstream ss(handler.textLegend);
+        std::string item;
+        while (std::getline(ss, item, '\n')) {
+            ImGui::BulletText("%s", item.c_str());
+        }
+    }
+
+    if (handler.hasGradient) {
+        ImGui::Spacing();
+        ImGui::Text("%s", handler.gradientMinLabel.c_str());
         ImGui::SameLine();
-        
+
         ImVec2 p = ImGui::GetCursorScreenPos();
         float width = 300.0f;
         float height = 15.0f;
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
-        
-        draw_list->AddRectFilledMultiColor(p, ImVec2(p.x + width/2, p.y + height),
-            IM_COL32(0, 0, 255, 255), IM_COL32(255, 255, 0, 255),
-            IM_COL32(255, 255, 0, 255), IM_COL32(0, 0, 255, 255));
-        
-        draw_list->AddRectFilledMultiColor(ImVec2(p.x + width/2, p.y), ImVec2(p.x + width, p.y + height),
-            IM_COL32(255, 255, 0, 255), IM_COL32(255, 0, 0, 255),
-            IM_COL32(255, 0, 0, 255), IM_COL32(255, 255, 0, 255));
-            
+
+        if (handler.drawCustomGradient) {
+            handler.drawCustomGradient(draw_list, p, width, height);
+        } else {
+            draw_list->AddRectFilledMultiColor(p, ImVec2(p.x + width/2, p.y + height),
+                IM_COL32(0, 0, 255, 255), IM_COL32(255, 255, 0, 255),
+                IM_COL32(255, 255, 0, 255), IM_COL32(0, 0, 255, 255));
+
+            draw_list->AddRectFilledMultiColor(ImVec2(p.x + width/2, p.y), ImVec2(p.x + width, p.y + height),
+                IM_COL32(255, 255, 0, 255), IM_COL32(255, 0, 0, 255),
+                IM_COL32(255, 0, 0, 255), IM_COL32(255, 255, 0, 255));
+        }
+
+        ImGui::SetCursorScreenPos(p);
         ImGui::InvisibleButton("heatmap_legend", ImVec2(width, height));
-        
+
         if (ImGui::IsItemHovered()) {
             float mouse_x = ImGui::GetMousePos().x - p.x;
             float normalized_val = std::clamp(mouse_x / width, 0.0f, 1.0f);
-            
+
             ImGui::BeginTooltip();
-            
-            // Вычисляем реальное значение для Tooltip в зависимости от режима
-            if (currentViewMode == VIEW_HEATMAP_ENERGY || currentViewMode == VIEW_HEATMAP_AGE) {
-                ImGui::Text("Value: %.1f %%", normalized_val * 100.0f);
-            } else {
-                float real_val = normalized_val;
-                switch (currentViewMode) {
-                    case VIEW_HEATMAP_FERTILITY: real_val = normalized_val * 255.0f; break;
-                    case VIEW_HEATMAP_SIZE:      real_val = normalized_val * 10.0f; break;
-                    case VIEW_HEATMAP_POWER:     real_val = normalized_val * 2.0f; break;
-                    case VIEW_HEATMAP_THRESHOLD: real_val = normalized_val * 0.6f + 0.3f; break;
-                    case VIEW_HEATMAP_MUTABILITY:real_val = normalized_val * 0.5f; break;
-                    case VIEW_HEATMAP_SOCIAL:    real_val = normalized_val * 2.0f - 1.0f; break;
-                    case VIEW_HEATMAP_ALTRUISM:  real_val = normalized_val; break;
-                }
-                ImGui::Text("Value: %.2f", real_val);
+
+            if (handler.drawTooltip) {
+                handler.drawTooltip(normalized_val);
             }
-            
-            uint32_t col = getHeatmapColor(normalized_val);
+
+            uint32_t col = 0;
+            if (handler.getColor) {
+                col = handler.getColor(normalized_val);
+            }
             ImVec2 col_p = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddRectFilled(col_p, ImVec2(col_p.x + 20, col_p.y + 20), col);
             ImGui::Dummy(ImVec2(20, 20));
             ImGui::Separator();
             ImGui::Text("Hold Left Click to isolate this value (+/- %.2f)", highlightDeviation);
-			
-			if (isHighlighting) {
+
+            if (isHighlighting) {
                 ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
             }
-			
+
             ImGui::EndTooltip();
-            
+
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 isHighlighting = true;
-                highlightValue = normalized_val; // Изолируем всё ещё по нормализованному значению (для цветового фильтра)
+                highlightValue = normalized_val;
             } else {
                 isHighlighting = false;
             }
@@ -239,7 +518,7 @@ void GUI::drawLegend() {
         }
 
         ImGui::SameLine();
-        ImGui::Text("%s", high_text.c_str());
+        ImGui::Text("%s", handler.gradientMaxLabel.c_str());
     }
 }
 
@@ -410,64 +689,11 @@ void GUI::renderGeneWindow() {
 
 void GUI::renderImGui() {
     int currentTick = 0;
-	int highlightedCount = 0;
+    int highlightedCount = 0;
     int herbCount = 0, omniCount = 0, carnCount = 0, plantCount = 0, animalCount = 0;
     
-    auto getDietColor = [](float diet) -> uint32_t {
-        uint8_t r, g, b;
-        if (diet < 0.5f) {
-            float t = diet * 2.0f; 
-            r = static_cast<uint8_t>(t * 255.0f);
-            g = static_cast<uint8_t>(t * 255.0f);
-            b = static_cast<uint8_t>((1.0f - t) * 255.0f);
-        } else {
-            float t = (diet - 0.5f) * 2.0f; 
-            r = 255;
-            g = static_cast<uint8_t>((1.0f - t) * 255.0f);
-            b = 0;
-        }
-        return 0xFF000000 | (b << 16) | (g << 8) | r;
-    };
-
-    auto getSpeciesColor = [](uint8_t signature) -> uint32_t {
-        int dietBin = (signature >> 3) & 0x3;
-        int sizeBin = (signature >> 1) & 0x3;
-        int socialBin = signature & 0x1;
-        
-        uint8_t r = 0, g = 0, b = 0;
-        
-        if (dietBin == 0) {
-            g = 255;
-            b = 50;
-        } else if (dietBin == 1) {
-            g = 200;
-            b = 200;
-        } else if (dietBin == 2) {
-            r = 230;
-            g = 180;
-            b = 30;
-        } else {
-            r = 255;
-            g = 30;
-            b = 30;
-        }
-        
-        if (sizeBin == 0) {
-            r = static_cast<uint8_t>(r * 0.6f);
-            g = static_cast<uint8_t>(g * 0.6f);
-            b = static_cast<uint8_t>(b * 0.6f);
-        } else if (sizeBin == 2) {
-            r = std::min(255, r + 50);
-            g = std::min(255, g + 50);
-            b = std::min(255, b + 50);
-        }
-        
-        if (socialBin == 1) {
-            b = std::min(255, b + 100);
-        }
-        
-        return 0xFF000000 | (b << 16) | (g << 8) | r;
-    };
+    if (currentViewMode < 0 || currentViewMode >= (int)viewHandlers.size()) return;
+    const auto& handler = viewHandlers[currentViewMode];
 
     { // Открываем безопасную зону для работы с фотоснимком кадра
         std::lock_guard<std::mutex> snap_lock(snapMutex);
@@ -490,65 +716,22 @@ void GUI::renderImGui() {
             uint32_t color = 0xFF000000;
             bool cellMatchesHighlight = false;
 
-            if (currentViewMode >= VIEW_HEATMAP_ENERGY) {
-                if (hasAnimal) {
-                    float val = 0.0f;
-                    const auto& g = grid[i].animal.genes;
-                    switch (currentViewMode) {
-                        case VIEW_HEATMAP_ENERGY: val = grid[i].animal.energy / (g.size * 10.0f); break;
-                        case VIEW_HEATMAP_FERTILITY: val = grid[i].fertility / 255.0f; break; 
-                        case VIEW_HEATMAP_AGE: val = grid[i].animal.age / (simulation.maxAge + g.size * 20.0f); break;
-                        case VIEW_HEATMAP_DIET: val = g.dietBias; break; 
-                        case VIEW_HEATMAP_SIZE: val = g.size / 10.0f; break;
-                        case VIEW_HEATMAP_SPEED: val = g.speed; break;
-                        case VIEW_HEATMAP_POWER: val = g.power / 2.0f; break;
-                        case VIEW_HEATMAP_THRESHOLD: val = (g.threshold - 0.3f) / 0.6f; break;
-                        case VIEW_HEATMAP_MUTABILITY: val = g.mutability / 0.5f; break;
-                        case VIEW_HEATMAP_IMPULSIVITY: val = g.impulsivity; break;
-                        case VIEW_HEATMAP_SIGHT: val = g.sight; break;
-                        case VIEW_HEATMAP_SMELL: val = g.smell; break;
-                        case VIEW_HEATMAP_SOCIAL: val = (g.socialBias + 1.0f) / 2.0f; break;
-                        case VIEW_HEATMAP_ALTRUISM: val = g.altruism; break;
-                        default: break;
+            if (handler.getHeatmapValue) {
+                float val = handler.getHeatmapValue(grid[i], simulation);
+                if (val >= 0.0f) {
+                    if (handler.getColor) {
+                        color = handler.getColor(val);
                     }
-
-                    if (currentViewMode == VIEW_HEATMAP_DIET) {
-                        color = getDietColor(g.dietBias);
-                    } else if (currentViewMode == VIEW_SPECIES) {
-                        color = getSpeciesColor(grid[i].animal.species_signature);
-                    } else {
-                        color = getHeatmapColor(std::clamp(val, 0.0f, 1.0f));
+                    if (isHighlighting && std::abs(val - highlightValue) <= highlightDeviation) {
+                        cellMatchesHighlight = true;
+                        highlightedCount++;
                     }
-
-                    if (std::abs(val - highlightValue) <= highlightDeviation) 
-					{
-						cellMatchesHighlight = true;
-						highlightedCount++;
-					}
                 }
-            } else if (currentViewMode == VIEW_PLANT_DENSITY) {
-                if (hasPlant) {
-                    float val = std::min((float)grid[i].plants.size() / 2.0f, 1.0f);
-                    color |= (static_cast<uint8_t>(val * 255.0f) << 8);
-                }
-            } else {
-                bool drawAnimal = hasAnimal && (currentViewMode == VIEW_CLASSIC || currentViewMode == VIEW_ANIMALS_ONLY);
-				bool drawFertility = currentViewMode == VIEW_CLASSIC || currentViewMode == VIEW_PLANTS_ONLY;
-                bool drawPlant = hasPlant && drawFertility;
-
-                if (drawAnimal) {
-                    color = getDietColor(grid[i].animal.genes.dietBias);
-                } else if (drawPlant) {
-                    color |= (255 << 8);
-                } else if(drawFertility){
-                    int fertility_val = static_cast<int>(grid[i].fertility * 50.0f);
-                    uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
-					// Серый цвет: одинаковая интенсивность для R (f), G (f << 8) и B (f << 16)
-					color |= (f << 16) | (f << 8) | f;
-                }
+            } else if (handler.getCellColor) {
+                color = handler.getCellColor(grid[i], simulation);
             }
 
-            if (isHighlighting && !cellMatchesHighlight && hasAnimal && currentViewMode >= VIEW_HEATMAP_ENERGY) {
+            if (isHighlighting && !cellMatchesHighlight && hasAnimal && handler.hasGradient) {
                 uint8_t r = (color & 0x000000FF);
                 uint8_t g = (color & 0x0000FF00) >> 8;
                 uint8_t b = (color & 0x00FF0000) >> 16;
@@ -559,7 +742,7 @@ void GUI::renderImGui() {
     } 
     snapshotRequested = true; 
 	
-	if (animalCount > 0) {
+    if (animalCount > 0) {
         currentHighlightPercentage = (static_cast<float>(highlightedCount) / animalCount) * 100.0f;
     } else {
         currentHighlightPercentage = 0.0f;
