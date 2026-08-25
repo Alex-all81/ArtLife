@@ -14,9 +14,7 @@ int main() {
     // Verify that plants are indeed extinct
     float total_plant_energy = 0.0f;
     for (const auto& cell : sim.getGrid()) {
-        for (const auto& p : cell.plants) {
-            total_plant_energy += p.energy;
-        }
+        total_plant_energy += cell.plant_energy;
     }
     std::cout << "Initial plant energy: " << total_plant_energy << " (Expected: 0)" << std::endl;
     assert(total_plant_energy == 0.0f);

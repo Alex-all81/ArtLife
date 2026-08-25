@@ -107,15 +107,13 @@ struct Animal {
     uint8_t species_signature = 0;
 };
 
-struct Plant {
-    Genes genes;
-    float energy = 5.0f;
-    bool alive = false;
-};
-
 struct Cell {
     Animal animal;
-    std::vector<Plant> plants;
+    
+    uint8_t plant_count = 0;
+    float plant_energy = 0.0f;
+    Genes plant_genes;
+    
     float fertility = 1.0f;
     float carrion = 0.0f;
     
@@ -126,7 +124,9 @@ struct Cell {
     Cell() = default;
     Cell(const Cell& other) {
         animal = other.animal;
-        plants = other.plants;
+        plant_count = other.plant_count;
+        plant_energy = other.plant_energy;
+        plant_genes = other.plant_genes;
         fertility = other.fertility;
         carrion = other.carrion;
         // lock не копируется
@@ -134,7 +134,9 @@ struct Cell {
     Cell& operator=(const Cell& other) {
         if (this != &other) {
             animal = other.animal;
-            plants = other.plants;
+            plant_count = other.plant_count;
+            plant_energy = other.plant_energy;
+            plant_genes = other.plant_genes;
             fertility = other.fertility;
             carrion = other.carrion;
         }

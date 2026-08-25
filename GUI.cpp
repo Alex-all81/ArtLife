@@ -77,7 +77,7 @@ void GUI::initViewHandlers() {
         h.getCellColor = [getDietColor](const Cell& cell, const Simulation&) -> uint32_t {
             if (cell.animal.alive) {
                 return getDietColor(cell.animal.genes.dietBias);
-            } else if (!cell.plants.empty()) {
+            } else if (cell.plant_count > 0) {
                 return 0xFF00FF00;
             } else {
                 int fertility_val = static_cast<int>(cell.fertility * 50.0f);
@@ -108,7 +108,7 @@ void GUI::initViewHandlers() {
         h.name = "Plants Only";
         h.textLegend = "Green: Plants | Gray: Fertility";
         h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
-            if (!cell.plants.empty()) {
+            if (cell.plant_count > 0) {
                 return 0xFF00FF00;
             } else {
                 int fertility_val = static_cast<int>(cell.fertility * 50.0f);
@@ -125,8 +125,8 @@ void GUI::initViewHandlers() {
         h.name = "Plant Density";
         h.textLegend = "Intensity shows the number of plants in the cell";
         h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
-            if (!cell.plants.empty()) {
-                float val = std::min((float)cell.plants.size() / 2.0f, 1.0f);
+            if (cell.plant_count > 0) {
+                float val = std::min((float)cell.plant_count / 10.0f, 1.0f);
                 return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             }
             return 0xFF000000;
@@ -709,7 +709,7 @@ void GUI::renderImGui() {
 
         for (size_t i = 0; i < grid.size(); ++i) {
             bool hasAnimal = grid[i].animal.alive;
-            bool hasPlant = !grid[i].plants.empty();
+            bool hasPlant = grid[i].plant_count > 0;
 
             if (hasAnimal) {
                 animalCount++;
@@ -718,7 +718,7 @@ void GUI::renderImGui() {
                 else if (d > 0.65f) carnCount++;
                 else omniCount++;
             }
-            if (hasPlant) plantCount += grid[i].plants.size();
+            if (hasPlant) plantCount += grid[i].plant_count;
 
             uint32_t color = 0xFF000000;
             bool cellMatchesHighlight = false;
@@ -911,9 +911,11 @@ void GUI::renderImGui() {
             ImGui::Separator();
             ImGui::Text("Fertility: %.3f", cell.fertility);
             ImGui::Text("Carrion: %.2f", cell.carrion);
-            ImGui::Text("Plants: %zu", cell.plants.size());
-            if (!cell.plants.empty()) {
-                ImGui::Text(" - First Plant Eng: %.1f", cell.plants[0].energy);
+            ImGui::Text("Plants: %d", cell.plant_count);
+            if (cell.plant_count > 0) {
+                ImGui::Text(" - Total Plant Energy: %.1f", cell.plant_energy);
+                ImGui::Text(" - Plant Genes Power: %.2f", cell.plant_genes.power);
+                ImGui::Text(" - Plant Genes Size: %.2f", cell.plant_genes.size);
             }
             
             if (cell.animal.alive) {

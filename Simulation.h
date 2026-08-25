@@ -61,5 +61,6 @@ private:
     std::string session_id;
     
     void processCell(int x, int y, std::mt19937& rng, std::atomic<bool>* animalKilled);
+    void processPlantsFlat(int idx, int x, int y, std::mt19937& rng);
     void ensureDirectoriesExist();
 };
