@@ -123,11 +123,12 @@ void GUI::initViewHandlers() {
         
         h.getHeatmapValue = [](const Cell& cell, const Simulation&) -> float {
             if (cell.plant_count == 0) return -1.0f;
-            return std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
+            return (float)cell.plant_count / 255.0f;
         };
         
         h.getColor = [](float val) -> uint32_t {
-            return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
+            float nonLinearVal = std::pow(val, 0.4f);
+            return 0xFF000000 | (static_cast<uint8_t>(nonLinearVal * 255.0f) << 8);
         };
         
         h.drawCustomGradient = [](ImDrawList* draw_list, ImVec2 p, float width, float height) {
@@ -141,7 +142,7 @@ void GUI::initViewHandlers() {
         };
         
         h.drawTooltip = [](float val) {
-            int count = std::clamp(static_cast<int>(std::round(std::pow(val, 2.5f) * 255.0f)), 0, 255);
+            int count = std::clamp(static_cast<int>(val * 255.0f), 0, 255);
             ImGui::Text("Density: %d plants per cell", count);
         };
         
@@ -789,7 +790,14 @@ void GUI::renderImGui() {
                 color = handler.getCellColor(grid[i], simulation);
             }
 
-            if (isHighlighting && !cellMatchesHighlight && hasAnimal && handler.hasGradient) {
+            bool shouldDim = false;
+            if (currentViewMode == VIEW_PLANTS_ONLY) {
+                shouldDim = hasPlant;
+            } else {
+                shouldDim = hasAnimal;
+            }
+
+            if (isHighlighting && !cellMatchesHighlight && shouldDim && handler.hasGradient) {
                 uint8_t r = (color & 0x000000FF);
                 uint8_t g = (color & 0x0000FF00) >> 8;
                 uint8_t b = (color & 0x00FF0000) >> 16;
