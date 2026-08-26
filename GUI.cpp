@@ -724,7 +724,7 @@ void GUI::renderGeneWindow() {
 void GUI::renderImGui() {
     int currentTick = 0;
     int highlightedCount = 0;
-    int herbCount = 0, omniCount = 0, carnCount = 0, plantCount = 0, animalCount = 0;
+    int herbCount = 0, omniCount = 0, carnCount = 0, plantCount = 0, plantCellsCount = 0, animalCount = 0;
     
     if (currentViewMode < 0 || currentViewMode >= (int)viewHandlers.size()) return;
     const auto& handler = viewHandlers[currentViewMode];
@@ -749,7 +749,10 @@ void GUI::renderImGui() {
                 else if (d > 0.65f) carnCount++;
                 else omniCount++;
             }
-            if (hasPlant) plantCount += grid[i].plant_count;
+            if (hasPlant) {
+                plantCellsCount++;
+                plantCount += grid[i].plant_count;
+            }
 
             uint32_t color = 0xFF000000;
             bool cellMatchesHighlight = false;
@@ -811,7 +814,7 @@ void GUI::renderImGui() {
         historyHerbivores.push_back((float)herbCount, maxHistory);
         historyOmnivores.push_back((float)omniCount, maxHistory);
         historyCarnivores.push_back((float)carnCount, maxHistory);
-        historyPlants.push_back((float)plantCount, maxHistory);
+        historyPlants.push_back((float)plantCellsCount, maxHistory);
     }
 
     ImGui::Begin("Simulation Control");
@@ -826,7 +829,7 @@ void GUI::renderImGui() {
     if (ImGui::Checkbox("VSync (Limit GUI FPS)", &vsyncEnabled)) {
         SDL_GL_SetSwapInterval(vsyncEnabled ? 1 : 0);
     }
-    ImGui::Text("Animals: %d | Plants: %d", animalCount, plantCount);
+    ImGui::Text("Animals: %d | Plant Cells: %d (avg/cell: %.1f)", animalCount, plantCellsCount, plantCellsCount > 0 ? (float)plantCount / plantCellsCount : 0.0f);
     ImGui::Text("Herb: %d | Omni: %d | Carn: %d", herbCount, omniCount, carnCount);
     ImGui::Separator();
 
