@@ -662,7 +662,7 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
 
     // 1. Рост растений
     float plant_shadow = std::min(0.95f, (new_count * new_genes.size) / 300.0f);
-    float growth = (sunlight_base + cCell.fertility) * new_genes.power * (1.0f - plant_shadow) * new_count;
+    float growth = sunlight_base * (1.0f + cCell.fertility * 0.05f) * new_genes.power * (1.0f - plant_shadow) * new_count;
     float metabolic_loss = new_count * new_genes.size * 0.08f;
     
     float new_energy = cCell.plant_energy + growth - metabolic_loss;
@@ -713,6 +713,27 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     }
 
     // 3. Сохранение / Перенос в nextGrid
+    if (new_count > 0 && new_energy > 0.0f) {
+        float avg_energy = new_energy / new_count;
+        float starve_limit = pMaxEnergyPerPlant * 0.15f;
+        
+        while (new_count > 0 && avg_energy < starve_limit) {
+            new_count--;
+            while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
+            (*nextGrid)[idx].fertility += pMaxEnergyPerPlant * 0.1f;
+            (*nextGrid)[idx].lock.clear(std::memory_order_release);
+            
+            new_energy = std::min(new_energy, new_count * pMaxEnergyPerPlant);
+            
+            if (new_count > 0) {
+                avg_energy = new_energy / new_count;
+            } else {
+                new_energy = 0.0f;
+                avg_energy = 0.0f;
+            }
+        }
+    }
+
     if (new_count > 0 && new_energy > 0.0f) {
         while ((*nextGrid)[idx].lock.test_and_set(std::memory_order_acquire));
         if ((*nextGrid)[idx].plant_count == 0) {
