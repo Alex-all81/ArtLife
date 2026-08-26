@@ -107,23 +107,22 @@ void GUI::initViewHandlers() {
         ViewModeHandler h;
         h.name = "Plants & Density";
         h.hasGradient = true;
-        h.textLegend = "Green: Plants (intensity shows density) | Gray: Fertility";
+        h.textLegend = "Green: Plants (intensity shows density) | Background: Black";
         h.gradientMinLabel = "0 plants";
-        h.gradientMaxLabel = "10+ plants";
+        h.gradientMaxLabel = "255 plants";
         
         h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
             if (cell.plant_count > 0) {
-                float val = std::min((float)cell.plant_count / 10.0f, 1.0f);
+                float val = std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
                 return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             } else {
-                int fertility_val = static_cast<int>(cell.fertility * 50.0f);
-                uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
-                return 0xFF000000 | (f << 16) | (f << 8) | f;
+                return 0xFF000000;
             }
         };
         
         h.getHeatmapValue = [](const Cell& cell, const Simulation&) -> float {
-            return std::min((float)cell.plant_count / 10.0f, 1.0f);
+            if (cell.plant_count == 0) return -1.0f;
+            return std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
         };
         
         h.getColor = [](float val) -> uint32_t {
@@ -131,21 +130,18 @@ void GUI::initViewHandlers() {
         };
         
         h.drawCustomGradient = [](ImDrawList* draw_list, ImVec2 p, float width, float height) {
-            float stepW = width / 10.0f;
-            for (int i = 0; i < 10; ++i) {
-                float val = (i + 1) / 10.0f;
+            float stepW = width / 50.0f;
+            for (int i = 0; i < 50; ++i) {
+                float norm = i / 49.0f;
+                float val = std::pow(norm, 0.4f);
                 uint32_t col = 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
                 draw_list->AddRectFilled(ImVec2(p.x + i * stepW, p.y), ImVec2(p.x + (i + 1) * stepW, p.y + height), col);
             }
         };
         
         h.drawTooltip = [](float val) {
-            int count = std::clamp(static_cast<int>(val * 10.0f), 0, 10);
-            if (count == 10) {
-                ImGui::Text("Density: 10+ plants per cell");
-            } else {
-                ImGui::Text("Density: %d plant%s per cell", count, count == 1 ? "" : "s");
-            }
+            int count = std::clamp(static_cast<int>(std::round(std::pow(val, 2.5f) * 255.0f)), 0, 255);
+            ImGui::Text("Density: %d plants per cell", count);
         };
         
         viewHandlers.push_back(h);
@@ -538,7 +534,11 @@ void GUI::drawLegend() {
             }
 
             if (isHighlighting) {
-                ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
+                if (currentViewMode == VIEW_PLANTS_ONLY) {
+                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of plant cells", currentHighlightPercentage);
+                } else {
+                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
+                }
             }
 
             ImGui::EndTooltip();
@@ -626,7 +626,7 @@ void GUI::renderGeneWindow() {
     int currentTick = guiTick;
     
     if (currentTick - lastStatTick >= 5 || forceStatsUpdate) {
-        std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age, social, altru;
+        std::vector<float> diet, size, speed, power, threshold, mutab, impuls, sight, smell, energy, age, social, altru, plant_dens;
         
         {
             for (const auto& cell : guiGrid) {
@@ -646,6 +646,9 @@ void GUI::renderGeneWindow() {
                     energy.push_back(cell.animal.energy);
                     age.push_back(static_cast<float>(cell.animal.age));
                 }
+                if (cell.plant_count > 0) {
+                    plant_dens.push_back(static_cast<float>(cell.plant_count));
+                }
             }
         }
 
@@ -662,7 +665,7 @@ void GUI::renderGeneWindow() {
             {"07. Impulsivity", calc(impuls)},   {"08. Sight", calc(sight)},
             {"09. Smell", calc(smell)},          {"10. Social Bias", calc(social)},
             {"11. Altruism", calc(altru)},      {"~ Energy", calc(energy)},
-            {"~ Age", calc(age)}
+            {"~ Age", calc(age)},                {"~ Plant Density", calc(plant_dens)}
         };
 
         // Запись истории для мини-графиков
@@ -789,8 +792,9 @@ void GUI::renderImGui() {
         }
     snapshotRequested = true; 
 	
-    if (animalCount > 0) {
-        currentHighlightPercentage = (static_cast<float>(highlightedCount) / animalCount) * 100.0f;
+    int totalCountForHighlight = (currentViewMode == VIEW_PLANTS_ONLY) ? plantCellsCount : animalCount;
+    if (totalCountForHighlight > 0) {
+        currentHighlightPercentage = (static_cast<float>(highlightedCount) / totalCountForHighlight) * 100.0f;
     } else {
         currentHighlightPercentage = 0.0f;
     }
