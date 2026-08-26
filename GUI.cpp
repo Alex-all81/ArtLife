@@ -73,12 +73,13 @@ void GUI::initViewHandlers() {
     {
         ViewModeHandler h;
         h.name = "Classic (Both)";
-        h.textLegend = "Blue: Herbivore | Yellow: Omnivore | Red: Carnivore\nGreen: Plants | Gray: Fertility";
+        h.textLegend = "Blue: Herbivore | Yellow: Omnivore | Red: Carnivore\nGreen: Plants (intensity shows density) | Gray: Fertility";
         h.getCellColor = [getDietColor](const Cell& cell, const Simulation&) -> uint32_t {
             if (cell.animal.alive) {
                 return getDietColor(cell.animal.genes.dietBias);
             } else if (cell.plant_count > 0) {
-                return 0xFF00FF00;
+                float val = std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
+                return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             } else {
                 int fertility_val = static_cast<int>(cell.fertility * 50.0f);
                 uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
