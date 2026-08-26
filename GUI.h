@@ -21,6 +21,7 @@ struct ViewModeHandler {
     std::string textLegend;
     std::string gradientMinLabel;
     std::string gradientMaxLabel;
+    float physicalRange = 1.0f;
 
     std::function<float(const Cell&, const Simulation&)> getHeatmapValue;
     std::function<uint32_t(float)> getColor;

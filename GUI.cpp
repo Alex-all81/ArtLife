@@ -110,6 +110,7 @@ void GUI::initViewHandlers() {
         h.textLegend = "Green: Plants (intensity shows density) | Background: Black";
         h.gradientMinLabel = "0 plants";
         h.gradientMaxLabel = "255 plants";
+        h.physicalRange = 255.0f;
         
         h.getCellColor = [](const Cell& cell, const Simulation&) -> uint32_t {
             if (cell.plant_count > 0) {
@@ -147,7 +148,7 @@ void GUI::initViewHandlers() {
         viewHandlers.push_back(h);
     }
 
-    auto addHeatmap = [&](const std::string& name, const std::string& minLabel, const std::string& maxLabel,
+    auto addHeatmap = [&](const std::string& name, const std::string& minLabel, const std::string& maxLabel, float physRange,
                           std::function<float(const Cell&, const Simulation&)> getVal,
                           std::function<void(float)> tooltipRenderer) {
         ViewModeHandler h;
@@ -155,6 +156,7 @@ void GUI::initViewHandlers() {
         h.hasGradient = true;
         h.gradientMinLabel = minLabel;
         h.gradientMaxLabel = maxLabel;
+        h.physicalRange = physRange;
         h.getHeatmapValue = getVal;
         h.getColor = [this](float val) { return getHeatmapColor(val); };
         h.drawTooltip = tooltipRenderer;
@@ -162,7 +164,7 @@ void GUI::initViewHandlers() {
     };
 
     // 4. VIEW_HEATMAP_ENERGY
-    addHeatmap("Heatmap: Energy", "0%", "100%",
+    addHeatmap("Heatmap: Energy", "0%", "100%", 100.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.energy / (cell.animal.genes.size * 10.0f);
@@ -171,7 +173,7 @@ void GUI::initViewHandlers() {
     );
 
     // 5. VIEW_HEATMAP_FERTILITY
-    addHeatmap("Heatmap: Fertility", "0.0", "255.0",
+    addHeatmap("Heatmap: Fertility", "0.0", "255.0", 255.0f,
         [](const Cell& cell, const Simulation&) {
             return cell.fertility / 255.0f;
         },
@@ -179,7 +181,7 @@ void GUI::initViewHandlers() {
     );
 
     // 6. VIEW_HEATMAP_AGE
-    addHeatmap("Heatmap: Age", "0%", "100%",
+    addHeatmap("Heatmap: Age", "0%", "100%", 100.0f,
         [](const Cell& cell, const Simulation& sim) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.age / (sim.maxAge + cell.animal.genes.size * 20.0f);
@@ -194,6 +196,7 @@ void GUI::initViewHandlers() {
         h.hasGradient = true;
         h.gradientMinLabel = "Herbivore";
         h.gradientMaxLabel = "Carnivore";
+        h.physicalRange = 1.0f;
         h.getHeatmapValue = [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.dietBias;
@@ -204,7 +207,7 @@ void GUI::initViewHandlers() {
     }
 
     // 8. VIEW_HEATMAP_SIZE
-    addHeatmap("Heatmap: Size", "0.0", "10.0",
+    addHeatmap("Heatmap: Size", "0.0", "10.0", 10.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.size / 10.0f;
@@ -213,7 +216,7 @@ void GUI::initViewHandlers() {
     );
 
     // 9. VIEW_HEATMAP_SPEED
-    addHeatmap("Heatmap: Speed", "0.0", "1.0",
+    addHeatmap("Heatmap: Speed", "0.0", "1.0", 1.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.speed;
@@ -222,7 +225,7 @@ void GUI::initViewHandlers() {
     );
 
     // 10. VIEW_HEATMAP_POWER
-    addHeatmap("Heatmap: Power", "0.0", "2.0",
+    addHeatmap("Heatmap: Power", "0.0", "2.0", 2.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.power / 2.0f;
@@ -231,7 +234,7 @@ void GUI::initViewHandlers() {
     );
 
     // 11. VIEW_HEATMAP_THRESHOLD
-    addHeatmap("Heatmap: Threshold", "0.3", "0.9",
+    addHeatmap("Heatmap: Threshold", "0.3", "0.9", 0.6f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return (cell.animal.genes.threshold - 0.3f) / 0.6f;
@@ -240,7 +243,7 @@ void GUI::initViewHandlers() {
     );
 
     // 12. VIEW_HEATMAP_MUTABILITY
-    addHeatmap("Heatmap: Mutability", "0.05", "0.5",
+    addHeatmap("Heatmap: Mutability", "0.05", "0.5", 0.45f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return (cell.animal.genes.mutability - 0.05f) / 0.45f;
@@ -249,7 +252,7 @@ void GUI::initViewHandlers() {
     );
 
     // 13. VIEW_HEATMAP_IMPULSIVITY
-    addHeatmap("Heatmap: Impulsivity", "0.0", "1.0",
+    addHeatmap("Heatmap: Impulsivity", "0.0", "1.0", 1.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.impulsivity;
@@ -258,7 +261,7 @@ void GUI::initViewHandlers() {
     );
 
     // 14. VIEW_HEATMAP_SIGHT
-    addHeatmap("Heatmap: Sight", "0.0", "1.0",
+    addHeatmap("Heatmap: Sight", "0.0", "1.0", 1.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.sight;
@@ -267,7 +270,7 @@ void GUI::initViewHandlers() {
     );
 
     // 15. VIEW_HEATMAP_SMELL
-    addHeatmap("Heatmap: Smell", "0.0", "1.0",
+    addHeatmap("Heatmap: Smell", "0.0", "1.0", 1.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.smell;
@@ -276,7 +279,7 @@ void GUI::initViewHandlers() {
     );
 
     // 16. VIEW_HEATMAP_SOCIAL
-    addHeatmap("Heatmap: Social", "-1.0", "1.0",
+    addHeatmap("Heatmap: Social", "-1.0", "1.0", 2.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return (cell.animal.genes.socialBias + 1.0f) / 2.0f;
@@ -285,7 +288,7 @@ void GUI::initViewHandlers() {
     );
 
     // 17. VIEW_HEATMAP_ALTRUISM
-    addHeatmap("Heatmap: Altruism", "0.0", "1.0",
+    addHeatmap("Heatmap: Altruism", "0.0", "1.0", 1.0f,
         [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
             return cell.animal.genes.altruism;
@@ -529,8 +532,12 @@ void GUI::drawLegend() {
             ImGui::Separator();
             if (currentViewMode == VIEW_SPECIES) {
                 ImGui::Text("Hold Left Click to isolate this Clan");
+            } else if (currentViewMode == VIEW_PLANTS_ONLY) {
+                ImGui::Text("Hold Left Click to isolate this Density (+/- %.1f plants)", highlightDeviation * handler.physicalRange);
+            } else if (currentViewMode == VIEW_HEATMAP_ENERGY || currentViewMode == VIEW_HEATMAP_AGE) {
+                ImGui::Text("Hold Left Click to isolate this value (+/- %.1f%%)", highlightDeviation * handler.physicalRange);
             } else {
-                ImGui::Text("Hold Left Click to isolate this value (+/- %.2f)", highlightDeviation);
+                ImGui::Text("Hold Left Click to isolate this value (+/- %.2f)", highlightDeviation * handler.physicalRange);
             }
 
             if (isHighlighting) {
