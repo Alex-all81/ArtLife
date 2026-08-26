@@ -367,6 +367,10 @@ GUI::~GUI() {
 
 // --- ФОНОВЫЙ ПОТОК РАСЧЕТОВ ЯДРА (С ОЧЕРЕДЬЮ КОМАНД) ---
 void GUI::simLoop() {
+    lastTPSMeasurementTime = std::chrono::high_resolution_clock::now();
+    ticksSinceLastTPS = 0;
+    actualTPS = 0.0;
+
     while (simRunning) {
         if (!isPaused) {
             auto start_time = std::chrono::high_resolution_clock::now();
@@ -383,6 +387,7 @@ void GUI::simLoop() {
 
             // 2. ТЯЖЕЛАЯ ФАЗА: Расчет симуляции вообще без мьютексов!
             simulation.update();
+            ticksSinceLastTPS++;
             
             // 3. ФАЗА СНИМКА
             if (snapshotRequested) {
@@ -395,8 +400,18 @@ void GUI::simLoop() {
             auto end_time = std::chrono::high_resolution_clock::now();
             std::chrono::duration<double, std::milli> ms_double = end_time - start_time;
             lastTickTimeMs = ms_double.count();             
-                        
+            
+            std::chrono::duration<double> elapsed = end_time - lastTPSMeasurementTime;
+            if (elapsed.count() >= 0.5) {
+                actualTPS = ticksSinceLastTPS / elapsed.count();
+                ticksSinceLastTPS = 0;
+                lastTPSMeasurementTime = end_time;
+            }
         } else {
+            ticksSinceLastTPS = 0;
+            actualTPS = 0.0;
+            lastTPSMeasurementTime = std::chrono::high_resolution_clock::now();
+
             // Даже на паузе проверяем очередь, чтобы кнопки мгновенно работали
             bool actions_processed = false;
             {
@@ -806,7 +821,7 @@ void GUI::renderImGui() {
     ImGui::Text("GUI FPS: %.1f (%.2f ms/frame)", currentFps, currentFps > 0.0 ? 1000.0f / currentFps : 0.0);
     
     double coreMs = lastTickTimeMs.load();
-    ImGui::Text("Core TPS: %.1f (%.3f ms/tick)", coreMs > 0.0 ? 1000.0f / coreMs : 0.0, coreMs);
+    ImGui::Text("Core TPS: %.1f (%.3f ms/tick)", isPaused ? 0.0f : static_cast<float>(actualTPS.load()), coreMs);
     
     if (ImGui::Checkbox("VSync (Limit GUI FPS)", &vsyncEnabled)) {
         SDL_GL_SetSwapInterval(vsyncEnabled ? 1 : 0);

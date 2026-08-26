@@ -10,6 +10,7 @@
 #include <atomic>
 #include <queue>
 #include <functional>
+#include <chrono>
 
 struct ImDrawList;
 struct ImVec2;
@@ -108,6 +109,10 @@ private:
 
     std::vector<Cell> guiGrid;
     int guiTick = 0;
+
+    std::atomic<double> actualTPS{0.0};
+    int ticksSinceLastTPS = 0;
+    std::chrono::high_resolution_clock::time_point lastTPSMeasurementTime;
     
     void simLoop(); // Фоновый бесконечный цикл расчетов
     // ---------------------------------------
