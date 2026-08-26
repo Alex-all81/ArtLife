@@ -942,12 +942,42 @@ void GUI::renderImGui() {
     ImGui::Separator();
     ImGui::Text("Environment Settings:");
     
-    // Отправляем изменения ползунков в очередь
-    if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
-        float val = ui_sunlight;
+    bool ui_seasons_enabled = simulation.seasons_enabled;
+    int ui_seasons_period = simulation.seasons_period;
+    
+    if (ImGui::Checkbox("Enable Seasons", &ui_seasons_enabled)) {
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.sunlight_base = val; });
+        actionQueue.push([this, ui_seasons_enabled]() {
+            simulation.seasons_enabled = ui_seasons_enabled;
+            simulation.base_sunlight = simulation.sunlight_base;
+        });
     }
+    ImGui::SameLine();
+    ImGui::PushItemWidth(100);
+    if (ImGui::InputInt("Period##seasons", &ui_seasons_period)) {
+        int val = std::max(10, ui_seasons_period);
+        std::lock_guard<std::mutex> lock(actionMutex);
+        actionQueue.push([this, val]() { simulation.seasons_period = val; });
+    }
+    ImGui::PopItemWidth();
+
+    if (simulation.seasons_enabled) {
+        ui_sunlight = simulation.sunlight_base;
+    }
+
+    if (simulation.seasons_enabled) {
+        ImGui::Text("Sunlight (Auto): %.2f", ui_sunlight);
+    } else {
+        if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
+            float val = ui_sunlight;
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this, val]() { 
+                simulation.sunlight_base = val; 
+                simulation.base_sunlight = val;
+            });
+        }
+    }
+    
     if (ImGui::SliderFloat("Fertility Decay", &ui_fertility, 0.0001f, 0.01f, "%.4f")) {
         float val = ui_fertility;
         std::lock_guard<std::mutex> lock(actionMutex);
