@@ -636,10 +636,9 @@ void Simulation::update() {
     std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
         int x_start = chunkIdx * (width / num_threads);
         int x_end = (chunkIdx == num_threads - 1) ? width : (chunkIdx + 1) * (width / num_threads);
+        std::mt19937 local_rng(tick * 0x1234567 + chunkIdx);
         for (int y = 0; y < height; ++y) {
             for (int x = x_start; x < x_end; ++x) {
-                int idx = y * width + x;
-                std::mt19937 local_rng(tick * 0x1234567 + idx);
                 processCell(x, y, local_rng, animalKilled.get());
             }
         }
