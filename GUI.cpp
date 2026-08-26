@@ -571,6 +571,18 @@ void GUI::renderFileMenu() {
     ImGui::Begin("File & States");
 
     if (ImGui::Button(isPaused ? "Resume Sim" : "Pause Sim")) isPaused = !isPaused;
+    
+    if (isPaused) {
+        ImGui::SameLine();
+        if (ImGui::Button("Step") || ImGui::IsItemActive()) {
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this]() {
+                simulation.update();
+                snapshotRequested = true;
+            });
+        }
+    }
+    
     ImGui::SameLine();
     
     // Передаем действие Restart в ядро через очередь
@@ -889,6 +901,14 @@ void GUI::renderImGui() {
         }
         forceStatsUpdate = true; 
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear Animals")) {
+        {
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this]() { simulation.removeAnimals(1000000); });
+        }
+        forceStatsUpdate = true;
+    }
 
     ImGui::PushItemWidth(100);
     ImGui::InputInt("##plants", &plantsToAdd);
@@ -909,6 +929,13 @@ void GUI::renderImGui() {
         {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, c]() { simulation.removePlants(c); });
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear Plants")) {
+        {
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this]() { simulation.removePlants(1000000); });
         }
     }
 
