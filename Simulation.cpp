@@ -257,11 +257,7 @@ MovementTarget getDirectionToTarget(const BehaviorContext& ctx, int tx, int ty, 
 }
 
 MovementTarget scanForTarget(const BehaviorContext& ctx) {
-    int r_sight = static_cast<int>(ctx.animal.genes.sight * 6.0f);
-    int r_smell = static_cast<int>(ctx.animal.genes.smell * 4.0f);
-    int max_r = std::max(r_sight, r_smell);
-    
-    if (max_r <= 0) return {0, 0, false};
+    int max_r = 1;
     
     float best_score = -1e9f;
     int best_tx = ctx.x, best_ty = ctx.y;
@@ -273,17 +269,10 @@ MovementTarget scanForTarget(const BehaviorContext& ctx) {
             
             int tx = (ctx.x + o_dx + ctx.width) % ctx.width;
             int ty = (ctx.y + o_dy + ctx.height) % ctx.height;
-            float d = std::max(std::abs(o_dx), std::abs(o_dy));
-            
-            bool can_see = isCellVisible(ctx, d, r_sight);
-            bool can_smell = (d <= r_smell);
-            
-            if (!can_see && !can_smell) continue;
             
             const Cell& tCell = ctx.currentGrid[ty * ctx.width + tx];
-            float score = getTargetScore(ctx, tCell, d, can_see);
+            float score = getTargetScore(ctx, tCell, 1.0f, true);
             if (score != 0.0f) {
-                score /= (d * d);
                 if (score > best_score) {
                     best_score = score;
                     best_tx = tx;
@@ -317,12 +306,6 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 // 5. Движение, Бой и Коллизии
 // ==========================================
 
-int getMoveStepCount(const Animal& a, std::mt19937& rng) {
-    if (a.genes.speed <= 0.5f) return 1;
-    float extra_prob = (a.genes.speed - 0.5f) * 2.0f;
-    return (getRandFloat(rng) < extra_prob) ? 2 : 1;
-}
-
 void deductMoveEnergy(Animal& a, float speed) {
     a.energy = std::max(0.0f, a.energy - (a.genes.size * 0.1f + 0.5f + speed * a.genes.size * 0.25f));
 }
@@ -342,6 +325,14 @@ void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float 
 
 void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& moved, bool& attacker_survived, bool& ultimate_moved, int& ultimate_nIdx) {
     Animal prey = ctx.currentGrid[nIdx].animal;
+    
+    // --- Шанс побега на основе разницы скоростей ---
+    float escape_chance = std::clamp(prey.genes.speed - ctx.animal.genes.speed * 0.5f, 0.0f, 0.85f);
+    if (getRandFloat(ctx.rng) < escape_chance) {
+        moved = false;
+        return;
+    }
+    
     float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
     float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
     
@@ -419,41 +410,30 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
     bool ultimate_moved = false;
     int ultimate_nIdx = ctx.y * ctx.width + ctx.x;
     
-    int max_steps = getMoveStepCount(ctx.animal, ctx.rng);
-    
-    for (int step = 0; step < max_steps; ++step) {
-        BehaviorContext step_ctx = ctx;
-        step_ctx.x = curr_x;
-        step_ctx.y = curr_y;
-        
-        MovementTarget target = selectMoveDirection(step_ctx, ate && (step == 0));
-        if (target.dx == 0 && target.dy == 0) break;
-        
+    MovementTarget target = selectMoveDirection(ctx, ate);
+    if (target.dx != 0 || target.dy != 0) {
         deductMoveEnergy(ctx.animal, ctx.animal.genes.speed);
         if (ctx.animal.energy <= 0) {
             attacker_survived = false;
             int deathIdx = curr_y * ctx.width + curr_x;
             float biomass_energy = ctx.animal.genes.size * 0.5f;
             addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
-            break;
-        }
-        
-        int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
-        bool moved = false;
-        
-        if (ctx.animal.genes.dietBias > 0.0f && ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
-            handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
-            if (!attacker_survived) break;
         } else {
-            curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
-            curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
-            ultimate_nIdx = nIdx;
-            ultimate_moved = true;
-        }
-        
-        if (ctx.animal.energy >= ctx.animal.genes.size * 10.0f) {
-            ctx.animal.energy = ctx.animal.genes.size * 10.0f;
-            break;
+            int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
+            bool moved = false;
+            
+            if (ctx.animal.genes.dietBias > 0.0f && ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
+                handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+            } else {
+                curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
+                curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
+                ultimate_nIdx = nIdx;
+                ultimate_moved = true;
+            }
+            
+            if (ctx.animal.energy >= ctx.animal.genes.size * 10.0f) {
+                ctx.animal.energy = ctx.animal.genes.size * 10.0f;
+            }
         }
     }
     
