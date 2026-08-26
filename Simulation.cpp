@@ -656,14 +656,17 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     const Cell& cCell = (*currentGrid)[idx];
     if (cCell.plant_count == 0) return;
 
-    // 1. Рост растений
-    float plant_shadow = std::min(1.0f, (cCell.plant_count * cCell.plant_genes.size) / 15.0f);
-    float growth = (sunlight_base + cCell.fertility) * cCell.plant_genes.power * (1.0f - plant_shadow) * cCell.plant_count;
-    float metabolic_loss = cCell.plant_count * cCell.plant_genes.size * 0.01f;
-    
-    float new_energy = cCell.plant_energy + growth - metabolic_loss;
     uint8_t new_count = cCell.plant_count;
     Genes new_genes = cCell.plant_genes;
+    float pMaxEnergyPerPlant = new_genes.size * 10.0f;
+
+    // 1. Рост растений
+    float plant_shadow = std::min(0.95f, (new_count * new_genes.size) / 300.0f);
+    float growth = (sunlight_base + cCell.fertility) * new_genes.power * (1.0f - plant_shadow) * new_count;
+    float metabolic_loss = new_count * new_genes.size * 0.08f;
+    
+    float new_energy = cCell.plant_energy + growth - metabolic_loss;
+    new_energy = std::min(new_energy, new_count * pMaxEnergyPerPlant);
 
     if (new_energy <= 0.0f) {
         new_energy = 0.0f;
@@ -671,7 +674,6 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     }
 
     // 2. Размножение (Коллективный выброс семян)
-    float pMaxEnergyPerPlant = new_genes.size * 10.0f;
     float repro_threshold = new_count * pMaxEnergyPerPlant * new_genes.threshold;
 
     if (new_count > 0 && new_energy >= repro_threshold) {
@@ -748,8 +750,8 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
     Cell& cCell = (*currentGrid)[idx];
 
     float sum_plant_size = cCell.plant_count * cCell.plant_genes.size;
-    float veg_shadow = std::min(1.0f, sum_plant_size / 10.0f);
-    float plant_shadow = std::min(1.0f, sum_plant_size / 15.0f);
+    float veg_shadow = std::min(0.90f, sum_plant_size / 100.0f);
+    float plant_shadow = std::min(0.95f, sum_plant_size / 300.0f);
 
     bool animal_active = cCell.animal.alive;
     if (animal_active && animalKilled && animalKilled[idx].load(std::memory_order_relaxed)) {
