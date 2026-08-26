@@ -949,7 +949,6 @@ void GUI::renderImGui() {
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, ui_seasons_enabled]() {
             simulation.seasons_enabled = ui_seasons_enabled;
-            simulation.base_sunlight = simulation.sunlight_base;
         });
     }
     ImGui::SameLine();
@@ -962,18 +961,34 @@ void GUI::renderImGui() {
     ImGui::PopItemWidth();
 
     if (simulation.seasons_enabled) {
+        float ui_min_sun = simulation.min_sunlight;
+        float ui_max_sun = simulation.max_sunlight;
+        
+        if (ImGui::SliderFloat("Min Sunlight", &ui_min_sun, 0.1f, 3.0f, "%.2f")) {
+            float val = ui_min_sun;
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this, val]() { simulation.min_sunlight = val; });
+        }
+        if (ImGui::SliderFloat("Max Sunlight", &ui_max_sun, 1.5f, 5.0f, "%.2f")) {
+            float val = ui_max_sun;
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([this, val]() { simulation.max_sunlight = val; });
+        }
+        
         ui_sunlight = simulation.sunlight_base;
-    }
-
-    if (simulation.seasons_enabled) {
-        ImGui::Text("Sunlight (Auto): %.2f", ui_sunlight);
+        
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
+        
+        ImGui::SliderFloat("Sunlight (Auto)", &ui_sunlight, ui_min_sun, ui_max_sun, "%.2f");
+        
+        ImGui::PopStyleColor(2);
     } else {
         if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
             float val = ui_sunlight;
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, val]() { 
                 simulation.sunlight_base = val; 
-                simulation.base_sunlight = val;
             });
         }
     }

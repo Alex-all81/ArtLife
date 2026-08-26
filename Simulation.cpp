@@ -484,7 +484,8 @@ Simulation::Simulation(const std::string& configFile) {
     width = config.value("grid_width", 256);
     height = config.value("grid_height", 256);
     sunlight_base = config.value("sunlight_base", 1.5f);
-    base_sunlight = sunlight_base;
+    min_sunlight = config.value("min_sunlight", 0.5f);
+    max_sunlight = config.value("max_sunlight", 2.5f);
     seasons_enabled = config.value("seasons_enabled", false);
     seasons_period = config.value("seasons_period", 1000);
     fertility_decay = config.value("fertility_decay", 0.001f);
@@ -581,8 +582,10 @@ void Simulation::addPlants(int count) {
 
 void Simulation::update() {
     if (seasons_enabled && seasons_period > 0) {
+        float range = max_sunlight - min_sunlight;
+        float mid = min_sunlight + range * 0.5f;
         float angle = 2.0f * 3.14159265f * (float)tick / (float)seasons_period;
-        sunlight_base = base_sunlight * (1.0f + 0.6f * std::sin(angle));
+        sunlight_base = mid + (range * 0.5f) * std::sin(angle);
     }
 
     std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
@@ -811,7 +814,8 @@ void Simulation::saveSnapshot(const std::string& filepath) {
     out.write(reinterpret_cast<const char*>(&height), sizeof(height));
     out.write(reinterpret_cast<const char*>(&seasons_enabled), sizeof(seasons_enabled));
     out.write(reinterpret_cast<const char*>(&seasons_period), sizeof(seasons_period));
-    out.write(reinterpret_cast<const char*>(&base_sunlight), sizeof(base_sunlight));
+    out.write(reinterpret_cast<const char*>(&min_sunlight), sizeof(min_sunlight));
+    out.write(reinterpret_cast<const char*>(&max_sunlight), sizeof(max_sunlight));
 
     for (const auto& cell : *currentGrid) {
         out.write(reinterpret_cast<const char*>(&cell.animal), sizeof(Animal));
@@ -833,7 +837,8 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     in.read(reinterpret_cast<char*>(&r_h), sizeof(r_h));
     in.read(reinterpret_cast<char*>(&seasons_enabled), sizeof(seasons_enabled));
     in.read(reinterpret_cast<char*>(&seasons_period), sizeof(seasons_period));
-    in.read(reinterpret_cast<char*>(&base_sunlight), sizeof(base_sunlight));
+    in.read(reinterpret_cast<char*>(&min_sunlight), sizeof(min_sunlight));
+    in.read(reinterpret_cast<char*>(&max_sunlight), sizeof(max_sunlight));
 
     if (r_w != width || r_h != height) return false;
 
@@ -901,7 +906,8 @@ void Simulation::restart(const std::string& configFile) {
     if (f.is_open()) config = nlohmann::json::parse(f);
 
     sunlight_base = config.value("sunlight_base", 1.5f);
-    base_sunlight = sunlight_base;
+    min_sunlight = config.value("min_sunlight", 0.5f);
+    max_sunlight = config.value("max_sunlight", 2.5f);
     seasons_enabled = config.value("seasons_enabled", false);
     seasons_period = config.value("seasons_period", 1000);
     fertility_decay = config.value("fertility_decay", 0.001f);

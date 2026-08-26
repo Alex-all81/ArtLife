@@ -25,7 +25,8 @@ public:
     int getTick() const { return tick; }
     
     float sunlight_base;
-    float base_sunlight;
+    float min_sunlight = 0.5f;
+    float max_sunlight = 2.5f;
     bool seasons_enabled = false;
     int seasons_period = 1000;
     float fertility_decay;
