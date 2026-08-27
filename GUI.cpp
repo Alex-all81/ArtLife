@@ -827,7 +827,7 @@ void GUI::renderImGui() {
         currentHighlightPercentage = 0.0f;
     }
 
-    if (!isPaused && currentTick != lastRecordedTick) {
+    if (currentTick != lastRecordedTick) {
 		// workaround for fix ghost tick value (last tick before restart/load can write to data after data clear)
         if (lastRecordedTick != -1 && (currentTick < lastRecordedTick || currentTick - lastRecordedTick > 1000)) {
             historyTicks.clear();
