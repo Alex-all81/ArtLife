@@ -567,6 +567,87 @@ void GUI::drawLegend() {
     }
 }
 
+static bool SliderThreeHandles(const char* label, float* v_min, float* v_max, float v_curr, float v_min_limit, float v_max_limit) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiStyle& style = ImGui::GetStyle();
+    
+    float width = ImGui::CalcItemWidth();
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    float height = ImGui::GetFrameHeight();
+    
+    ImGui::InvisibleButton(label, ImVec2(width, height));
+    bool active = ImGui::IsItemActive();
+    bool hovered = ImGui::IsItemHovered();
+    
+    float track_w = width;
+    float total_range = v_max_limit - v_min_limit;
+    
+    auto val_to_x = [&](float val) -> float {
+        float norm = std::clamp((val - v_min_limit) / total_range, 0.0f, 1.0f);
+        return pos.x + norm * track_w;
+    };
+    
+    auto x_to_val = [&](float x) -> float {
+        float norm = std::clamp((x - pos.x) / track_w, 0.0f, 1.0f);
+        return v_min_limit + norm * total_range;
+    };
+    
+    static int drag_target = 0; 
+    
+    if (active) {
+        if (io.MouseDown[0]) {
+            float mouse_x = io.MousePos.x;
+            float new_val = x_to_val(mouse_x);
+            if (drag_target == 1) {
+                *v_min = std::clamp(new_val, v_min_limit, *v_max - 0.1f);
+            } else if (drag_target == 2) {
+                *v_max = std::clamp(new_val, *v_min + 0.1f, v_max_limit);
+            }
+        } else {
+            drag_target = 0;
+        }
+    } else {
+        drag_target = 0;
+    }
+    
+    if (hovered && io.MouseClicked[0]) {
+        float mouse_x = io.MousePos.x;
+        float x_min = val_to_x(*v_min);
+        float x_max = val_to_x(*v_max);
+        
+        if (std::abs(mouse_x - x_min) < std::abs(mouse_x - x_max)) {
+            drag_target = 1;
+        } else {
+            drag_target = 2;
+        }
+    }
+    
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    
+    draw_list->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), 
+        ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        
+    float x_min = val_to_x(*v_min);
+    float x_max = val_to_x(*v_max);
+    float x_curr = val_to_x(v_curr);
+    
+    draw_list->AddRectFilled(ImVec2(x_min, pos.y + 2), ImVec2(x_max, pos.y + height - 2), 
+        ImGui::GetColorU32(ImGuiCol_FrameBgActive), style.FrameRounding);
+        
+    draw_list->AddRectFilled(ImVec2(x_min - 4, pos.y - 2), ImVec2(x_min + 4, pos.y + height + 2), 
+        ImGui::GetColorU32(ImGuiCol_SliderGrab), 2.0f);
+        
+    draw_list->AddRectFilled(ImVec2(x_max - 4, pos.y - 2), ImVec2(x_max + 4, pos.y + height + 2), 
+        ImGui::GetColorU32(ImGuiCol_SliderGrab), 2.0f);
+        
+    draw_list->AddCircleFilled(ImVec2(x_curr, pos.y + height * 0.5f), 7.0f, IM_COL32(255, 255, 0, 255));
+    
+    ImGui::SameLine();
+    ImGui::Text("%s: %.2f .. %.2f (%.2f)", label, *v_min, *v_max, v_curr);
+    
+    return active;
+}
+
 void GUI::renderFileMenu() {
     ImGui::Begin("File & States");
 
@@ -963,26 +1044,15 @@ void GUI::renderImGui() {
     if (simulation.seasons_enabled) {
         float ui_min_sun = simulation.min_sunlight;
         float ui_max_sun = simulation.max_sunlight;
+        float ui_curr_sun = simulation.sunlight_base;
         
-        if (ImGui::SliderFloat("Min Sunlight", &ui_min_sun, 0.1f, 3.0f, "%.2f")) {
-            float val = ui_min_sun;
+        if (SliderThreeHandles("Sunlight", &ui_min_sun, &ui_max_sun, ui_curr_sun, 0.1f, 5.0f)) {
             std::lock_guard<std::mutex> lock(actionMutex);
-            actionQueue.push([this, val]() { simulation.min_sunlight = val; });
+            actionQueue.push([this, ui_min_sun, ui_max_sun]() {
+                simulation.min_sunlight = ui_min_sun;
+                simulation.max_sunlight = ui_max_sun;
+            });
         }
-        if (ImGui::SliderFloat("Max Sunlight", &ui_max_sun, 1.5f, 5.0f, "%.2f")) {
-            float val = ui_max_sun;
-            std::lock_guard<std::mutex> lock(actionMutex);
-            actionQueue.push([this, val]() { simulation.max_sunlight = val; });
-        }
-        
-        ui_sunlight = simulation.sunlight_base;
-        
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
-        
-        ImGui::SliderFloat("Sunlight (Auto)", &ui_sunlight, ui_min_sun, ui_max_sun, "%.2f");
-        
-        ImGui::PopStyleColor(2);
     } else {
         if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
             float val = ui_sunlight;
