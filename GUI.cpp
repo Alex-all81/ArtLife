@@ -81,8 +81,9 @@ void GUI::initViewHandlers() {
                 float val = std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
                 return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             } else {
-                int fertility_val = static_cast<int>(cell.fertility * 50.0f);
-                uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
+                // Выводим фертильность напрямую без умножения на 50, чтобы шкала Classic соответствовала тепловой карте и околонулевая фертильность была тёмной
+                int fertility_val = static_cast<int>(cell.fertility);
+                uint8_t f = static_cast<uint8_t>(std::clamp(fertility_val, 0, 255));
                 return 0xFF000000 | (f << 16) | (f << 8) | f;
             }
         };
