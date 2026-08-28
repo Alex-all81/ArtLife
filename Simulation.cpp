@@ -55,7 +55,7 @@ float getMetabolicRate(const Animal& a) {
 }
 
 bool isDead(const Animal& a, int maxAge) {
-    int animalMaxAge = maxAge + static_cast<int>(a.genes.size * 20);
+    int animalMaxAge = maxAge + static_cast<int>(a.genes.size * a.genes.size * 5.0f);
     return a.energy <= 0.0f || a.age >= animalMaxAge;
 }
 
@@ -343,6 +343,30 @@ void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float 
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
 }
 
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id) {
+    if (a.genes.socialBias <= 0.0f) return 0.0f;
+    
+    float boost = 0.0f;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            int nx = (x + dx + width) % width;
+            int ny = (y + dy + height) % height;
+            int nIdx = ny * width + nx;
+            
+            const Cell& nCell = grid[nIdx];
+            if (nCell.animal.alive && nCell.animal.id != a.id && nCell.animal.id != skip_id) {
+                if (nCell.animal.species_signature == a.species_signature && nCell.animal.genes.socialBias > 0.0f) {
+                    float ally_power = nCell.animal.genes.power * nCell.animal.actual_size;
+                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * 0.3f;
+                    boost += ally_power * synergy;
+                }
+            }
+        }
+    }
+    return boost;
+}
+
 void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& moved, bool& attacker_survived, bool& ultimate_moved, int& ultimate_nIdx) {
     Animal prey = ctx.currentGrid[nIdx].animal;
     
@@ -353,14 +377,21 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         return;
     }
     
+    int prey_x = nIdx % ctx.width;
+    int prey_y = nIdx / ctx.width;
+    
+    // Вычисляем непрерывный стадный буст для атаки и обороны
+    float att_boost = getCooperationBoost(ctx.animal, ctx.x, ctx.y, ctx.width, ctx.height, ctx.currentGrid, prey.id);
+    float def_boost = getCooperationBoost(prey, prey_x, prey_y, ctx.width, ctx.height, ctx.currentGrid, ctx.animal.id);
+    
     float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
     float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
     
-    float dmg_att = ctx.animal.genes.power * ctx.animal.actual_size;
-    float dmg_def = 0.0f;
+    float dmg_att = ctx.animal.genes.power * ctx.animal.actual_size + att_boost;
+    float dmg_def = def_boost;
     
     if (getRandFloat(ctx.rng) < detect_prob && getRandFloat(ctx.rng) > prey.genes.impulsivity) {
-        dmg_def = prey.genes.power * prey.actual_size;
+        dmg_def += prey.genes.power * prey.actual_size;
     }
     
     bool prey_dead = dmg_att > prey.actual_size * 0.8f;
