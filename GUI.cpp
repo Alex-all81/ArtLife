@@ -1266,7 +1266,7 @@ void GUI::renderImGui() {
             ImGui::SameLine();
             if (ImGui::Button("Copy Table (TSV)")) {
                 std::stringstream ss;
-                ss << "ID\tParent ID\tBorn (Tick)\tAge\tMax Age\tEnergy\tSize (Gen)\tSize (Act)\tSpeed\tPower\tSight\tSmell\tSocial\tAltruism\tCoords\tStatus\n";
+                ss << "ID\tParent ID\tBorn (Tick)\tAge\tMax Age\tEnergy\tSize (Gen)\tSize (Act)\tSpeed\tPower\tSight\tSmell\tSocial\tAltruism\tDiet\tClan\tCoords\tStatus\n";
                 for (const auto& info : tracker_history) {
                     ss << info.id << "\t"
                        << info.parent_id << "\t"
@@ -1282,6 +1282,8 @@ void GUI::renderImGui() {
                        << info.genes.smell << "\t"
                        << info.genes.socialBias << "\t"
                        << info.genes.altruism << "\t"
+                       << info.genes.dietBias << "\t"
+                       << (int)info.species_signature << "\t"
                        << "[" << info.last_x << ", " << info.last_y << "]\t";
                     if (info.alive) {
                         ss << "Alive\n";
@@ -1297,7 +1299,7 @@ void GUI::renderImGui() {
             ImGui::Separator();
             
             // Задаем высоту таблицы так, чтобы она заполняла все оставшееся пространство окна (ImVec2(0, -1)), делегируя вертикальный скролл внутреннему скроллбару таблицы
-            if (ImGui::BeginTable("DynastyTable", 13, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, -1))) {
+            if (ImGui::BeginTable("DynastyTable", 15, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, -1))) {
                 ImGui::TableSetupColumn("ID");
                 ImGui::TableSetupColumn("Parent ID");
                 ImGui::TableSetupColumn("Born (Tick)");
@@ -1310,6 +1312,8 @@ void GUI::renderImGui() {
                 ImGui::TableSetupColumn("Smell");
                 ImGui::TableSetupColumn("Social");
                 ImGui::TableSetupColumn("Altruism");
+                ImGui::TableSetupColumn("Diet");
+                ImGui::TableSetupColumn("Clan");
                 ImGui::TableSetupColumn("Coords (X, Y)");
                 
                 // Замораживаем первую строку (шапку), чтобы она стояла на месте при прокрутке!
@@ -1394,8 +1398,29 @@ void GUI::renderImGui() {
                     ImGui::TableSetColumnIndex(11);
                     ImGui::TextColored(text_color, "%.2f", info.genes.altruism);
                     
-                    // Столбец 13: Координаты
+                    // Столбец 13: Диета (с цветным кодированием!)
                     ImGui::TableSetColumnIndex(12);
+                    ImVec4 diet_color = ImVec4(0.0f, 0.8f, 1.0f, 1.0f); // Голубой (травоядный)
+                    const char* diet_label = "Herbivore";
+                    if (info.genes.dietBias > 0.65f) {
+                        diet_color = ImVec4(1.0f, 0.3f, 0.3f, 1.0f); // Красный (хищник)
+                        diet_label = "Carnivore";
+                    } else if (info.genes.dietBias >= 0.35f) {
+                        diet_color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f); // Жёлтый (всеядный)
+                        diet_label = "Omnivore";
+                    }
+                    ImGui::TextColored(diet_color, "%.2f (%s)", info.genes.dietBias, diet_label);
+                    
+                    // Столбец 14: Клан (с цветом клана!)
+                    ImGui::TableSetColumnIndex(13);
+                    float h_hue = (info.species_signature / 32.0f) * 360.0f;
+                    float r_cl, g_cl, b_cl;
+                    ImGui::ColorConvertHSVtoRGB(h_hue / 360.0f, 0.8f, 0.9f, r_cl, g_cl, b_cl);
+                    ImVec4 clan_color = ImVec4(r_cl, g_cl, b_cl, 1.0f);
+                    ImGui::TextColored(clan_color, "Clan #%u", info.species_signature);
+                    
+                    // Столбец 15: Координаты
+                    ImGui::TableSetColumnIndex(14);
                     if (info.last_x != -1) {
                         if (info.alive) {
                             ImGui::TextColored(text_color, "[%d, %d]", info.last_x, info.last_y);

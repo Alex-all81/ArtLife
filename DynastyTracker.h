@@ -9,6 +9,7 @@ struct TrackedAnimalInfo {
     uint32_t id = 0;
     uint32_t parent_id = 0;
     Genes genes;
+    uint8_t species_signature = 0;
     int birth_tick = 0;
     int age = 0;
     float energy = 0.0f;
@@ -41,6 +42,7 @@ public:
             info.id = p.id;
             info.parent_id = p.parent_id;
             info.genes = p.genes;
+            info.species_signature = p.species_signature;
             info.birth_tick = p.birth_tick;
             info.age = p.age;
             info.energy = p.energy;
@@ -75,6 +77,7 @@ public:
                 info.id = child.id;
                 info.parent_id = child.parent_id;
                 info.genes = child.genes;
+                info.species_signature = child.species_signature;
                 info.birth_tick = tick;
                 info.age = child.age;
                 info.energy = child.energy;
