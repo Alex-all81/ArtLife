@@ -1113,15 +1113,46 @@ void GUI::renderImGui() {
     ImGui::Begin("World View");
     glBindTexture(GL_TEXTURE_2D, gridTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, simulation.getWidth(), simulation.getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelBuffer.data());
-    ImGui::Image((void*)(intptr_t)gridTexture, ImVec2(512, 512));
+    
+    ImVec2 imgMin = ImGui::GetCursorScreenPos();
+    ImVec2 imgSize = ImVec2(512, 512);
+    ImGui::Image((void*)(intptr_t)gridTexture, imgSize);
+    
+    // Рисуем кружок вокруг выбранной особи из династии, если она жива
+    if (selected_dynasty_row_id != 0) {
+        int tx = -1, ty = -1;
+        bool is_alive = false;
+        for (const auto& info : tracker_history) {
+            if (info.id == selected_dynasty_row_id) {
+                tx = info.last_x;
+                ty = info.last_y;
+                is_alive = info.alive;
+                break;
+            }
+        }
+        
+        if (tx != -1 && ty != -1 && is_alive) {
+            float cell_w = imgSize.x / simulation.getWidth();
+            float cell_h = imgSize.y / simulation.getHeight();
+            ImVec2 center(
+                imgMin.x + (tx + 0.5f) * cell_w,
+                imgMin.y + (ty + 0.5f) * cell_h
+            );
+            float radius = std::max(6.0f, cell_w * 2.0f);
+            
+            float pulse = 1.0f + 0.25f * std::sin(ImGui::GetTime() * 8.0f);
+            ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(0, 255, 255, 255), 16, 2.0f);
+            ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(0, 255, 255, 120));
+        }
+    }
     
     if (ImGui::IsItemHovered()) {
         ImVec2 mousePos = ImGui::GetMousePos();
-        ImVec2 imgMin = ImGui::GetItemRectMin();
-        ImVec2 imgSize = ImGui::GetItemRectSize();
+        ImVec2 hoverMin = ImGui::GetItemRectMin();
+        ImVec2 hoverSize = ImGui::GetItemRectSize();
         
-        int x = static_cast<int>((mousePos.x - imgMin.x) / imgSize.x * simulation.getWidth());
-        int y = static_cast<int>((mousePos.y - imgMin.y) / imgSize.y * simulation.getHeight());
+        int x = static_cast<int>((mousePos.x - hoverMin.x) / hoverSize.x * simulation.getWidth());
+        int y = static_cast<int>((mousePos.y - hoverMin.y) / hoverSize.y * simulation.getHeight());
         
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             has_selected_cell = true;
@@ -1209,7 +1240,8 @@ void GUI::renderImGui() {
             ImGui::Text("Tracking Dynasty of Patriarch ID: %u (Recursive descendants listed below)", tracked_animal_id);
             ImGui::Separator();
             
-            if (ImGui::BeginTable("DynastyTable", 12, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
+            // Задаем высоту таблицы 300px и разрешаем прокрутку по горизонтали и вертикали, чтобы контент не сжимался
+            if (ImGui::BeginTable("DynastyTable", 13, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, 300))) {
                 ImGui::TableSetupColumn("ID");
                 ImGui::TableSetupColumn("Parent ID");
                 ImGui::TableSetupColumn("Born (Tick)");
@@ -1242,9 +1274,17 @@ void GUI::renderImGui() {
                         }
                     }
                     
-                    // Столбец 1: ID
+                    // Столбец 1: ID (Сделаем строку выделяемой по клику!)
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::TextColored(text_color, "%u", info.id);
+                    bool is_selected = (selected_dynasty_row_id == info.id);
+                    char id_str[64];
+                    sprintf(id_str, "%u##dyn_row_%zu", info.id, i);
+                    if (ImGui::Selectable(id_str, is_selected, ImGuiSelectableFlags_SpanAllColumns)) {
+                        selected_dynasty_row_id = info.id;
+                    }
+                    if (is_selected) {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderActive));
+                    }
                     
                     // Столбец 2: Parent ID
                     ImGui::TableSetColumnIndex(1);
@@ -1262,13 +1302,9 @@ void GUI::renderImGui() {
                     ImGui::TableSetColumnIndex(3);
                     ImGui::TextColored(text_color, "%d / %d", info.age, info.max_age);
                     
-                    // Столбец 5: Энергия
+                    // Столбец 5: Энергия (выводим её значение в любом состоянии!)
                     ImGui::TableSetColumnIndex(4);
-                    if (info.alive) {
-                        ImGui::TextColored(text_color, "%.1f", info.energy);
-                    } else {
-                        ImGui::TextColored(text_color, "Dead");
-                    }
+                    ImGui::TextColored(text_color, "%.1f", info.energy);
                     
                     // Столбец 6: Размер (генетический/фактический)
                     ImGui::TableSetColumnIndex(5);
@@ -1338,16 +1374,17 @@ void GUI::renderImGui() {
 void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int height) {
     if (tracked_animal_id == 0) {
         tracker_history.clear();
+        selected_dynasty_row_id = 0;
         return;
     }
 
     // Сохраняем набор всех ID, которые принадлежат к отслеживаемой династии
-    std::vector<uint32_t> dynasty_ids;
+    std::unordered_set<uint32_t> tracked_dynasty_ids;
     if (tracker_history.empty()) {
-        dynasty_ids.push_back(tracked_animal_id);
+        tracked_dynasty_ids.insert(tracked_animal_id);
     } else {
         for (const auto& info : tracker_history) {
-            dynasty_ids.push_back(info.id);
+            tracked_dynasty_ids.insert(info.id);
         }
     }
 
@@ -1381,7 +1418,7 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                     info.birth_tick = cell.animal.birth_tick;
                     tracker_history.push_back(info);
                     it = tracker_history.begin();
-                    dynasty_ids.push_back(aid);
+                    tracked_dynasty_ids.insert(aid);
                 }
                 
                 auto& parent_info = tracker_history[0];
@@ -1394,9 +1431,10 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                 parent_info.last_y = i / width;
             }
             
-            // 2. Это потомок (родитель которого находится в нашей династии!)
-            else {
-                bool parent_in_dynasty = std::find(dynasty_ids.begin(), dynasty_ids.end(), apid) != dynasty_ids.end();
+            // 2. Это потомок (родитель которого находится в нашей династии!).
+            // Обязательно проверяем apid != 0, чтобы новые стартовые особи (у которых parent_id = 0) не привязывались к вымершим династиям!
+            else if (apid != 0) {
+                bool parent_in_dynasty = tracked_dynasty_ids.find(apid) != tracked_dynasty_ids.end();
                 if (parent_in_dynasty) {
                     if (it != tracker_history.end()) {
                         // Обновляем существующего потомка
@@ -1423,7 +1461,7 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                         info.last_y = i / width;
                         
                         tracker_history.push_back(info);
-                        dynasty_ids.push_back(aid); // добавляем в список династии для дальнейшего рекурсивного отслеживания!
+                        tracked_dynasty_ids.insert(aid); // добавляем в список династии для дальнейшего рекурсивного отслеживания!
                     }
                 }
             }

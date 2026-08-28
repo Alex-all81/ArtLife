@@ -8,6 +8,7 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <unordered_set>
 #include <queue>
 #include <functional>
 #include <chrono>
@@ -187,6 +188,7 @@ private:
     bool show_tracker_window = false;
     std::vector<TrackedAnimalInfo> tracker_history;
     void updateTrackerHistory(const std::vector<Cell>& grid, int width, int height);
+    uint32_t selected_dynasty_row_id = 0;
 
     // --- Система выделения ячеек на карте ---
     bool has_selected_cell = false;
