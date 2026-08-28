@@ -287,7 +287,9 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     if (spawnedIdx != -1) {
         ctx.animal.energy -= repro_cost;
         ctx.sim.cumulative_animal_count++;
-        ctx.sim.dynasty_tracker.handleBirth(child, ctx.sim.getTick(), spawnedIdx % ctx.width, spawnedIdx / ctx.width);
+        if (child.is_tracked) {
+            ctx.sim.dynasty_tracker.handleBirth(child, ctx.sim.getTick(), spawnedIdx % ctx.width, spawnedIdx / ctx.width);
+        }
     }
 }
 
@@ -516,7 +518,9 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
         
-        ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        if (prey.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        }
         
         addCarrion(ctx, nIdx, prey.energy * 0.2f);
         if (ctx.animalKilled) {
@@ -532,7 +536,9 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
         
-        ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
+        }
         
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, ctx.animal.energy * 0.2f);
     } else if (prey_dead && att_dead) {
@@ -551,8 +557,12 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
         
-        ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
-        ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
+        }
+        if (prey.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        }
         
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, 0.0f);
         addCarrionAndFertility(ctx, nIdx, prey.energy * 0.8f, 0.0f);
@@ -575,7 +585,9 @@ bool writeToBackupCell(BehaviorContext& ctx, int idx) {
         ctx.nextGrid[idx].fertility += ctx.animal.energy * 0.2f;
         
         // Животное погибает в результате коллизии движения (раздавлено/вытеснено)
-        ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, ctx.x, ctx.y, ctx.animal.energy);
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, ctx.x, ctx.y, ctx.animal.energy);
+        }
     }
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
     return success;
@@ -604,7 +616,7 @@ void finalizeMovementPosition(BehaviorContext& ctx, bool ultimate_moved, int ult
     }
     
     // Синхронно обновляем данные особи в трекере династии, только если оно выжило
-    if (survived) {
+    if (survived && ctx.animal.is_tracked) {
         ctx.sim.dynasty_tracker.handleMove(
             ctx.animal.id, 
             final_idx % ctx.width, 
@@ -636,7 +648,9 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
             ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
             ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
             
-            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, curr_x, curr_y, ctx.animal.energy);
+            if (ctx.animal.is_tracked) {
+                ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, curr_x, curr_y, ctx.animal.energy);
+            }
 
             float biomass_energy = ctx.animal.actual_size * 0.5f;
             addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
@@ -689,7 +703,9 @@ void processAnimalLifecycle(BehaviorContext& ctx) {
         ctx.nextGrid[idx].animal.alive = false;
         ctx.nextGrid[idx].lock.clear(std::memory_order_release);
         
-        ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, ctx.animal.death_reason, ctx.x, ctx.y, ctx.animal.energy);
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, ctx.animal.death_reason, ctx.x, ctx.y, ctx.animal.energy);
+        }
         
         handleDeath(ctx, maxEnergy);
         return;
@@ -882,7 +898,9 @@ void Simulation::update() {
                         float energy = (*nextGrid)[idx].animal.energy;
                         (*nextGrid)[idx].animal.alive = false;
                         (*nextGrid)[idx].animal.death_reason = DeathReason::COMBAT;
-                        dynasty_tracker.handleDeath((*nextGrid)[idx].animal.id, DeathReason::COMBAT, idx % width, idx / width, energy);
+                        if ((*nextGrid)[idx].animal.is_tracked) {
+                            dynasty_tracker.handleDeath((*nextGrid)[idx].animal.id, DeathReason::COMBAT, idx % width, idx / width, energy);
+                        }
                         (*nextGrid)[idx].carrion += energy * 0.8f;
                         (*nextGrid)[idx].fertility += energy * 0.2f;
                     }
@@ -1202,6 +1220,67 @@ void Simulation::restart(const std::string& configFile) {
     addAnimals(numAnimals);
 }
 
+void Simulation::setTrackedPatriarch(uint32_t id, int x, int y) {
+    if (id == 0) {
+        dynasty_tracker.clear();
+        for (auto& cell : *currentGrid) {
+            cell.animal.is_tracked = false;
+        }
+        return;
+    }
+
+    dynasty_tracker.clear();
+    
+    // Рекурсивно находим всех существующих на карте потомков патриарха
+    std::unordered_set<uint32_t> tracked_ids;
+    tracked_ids.insert(id);
+    
+    bool added = true;
+    while (added) {
+        added = false;
+        for (const auto& cell : *currentGrid) {
+            if (cell.animal.alive) {
+                if (tracked_ids.find(cell.animal.id) == tracked_ids.end()) {
+                    if (cell.animal.parent_id != 0 && tracked_ids.find(cell.animal.parent_id) != tracked_ids.end()) {
+                        tracked_ids.insert(cell.animal.id);
+                        added = true;
+                    }
+                }
+            }
+        }
+    }
+    
+    Animal patriarch;
+    bool patriarch_found = false;
+    for (int i = 0; i < (int)currentGrid->size(); ++i) {
+        auto& cell = (*currentGrid)[i];
+        if (cell.animal.alive) {
+            if (tracked_ids.find(cell.animal.id) != tracked_ids.end()) {
+                cell.animal.is_tracked = true;
+                if (cell.animal.id == id) {
+                    patriarch = cell.animal;
+                    patriarch_found = true;
+                    dynasty_tracker.setPatriarch(id, patriarch, tick, i % width, i / width);
+                }
+            } else {
+                cell.animal.is_tracked = false;
+            }
+        } else {
+            cell.animal.is_tracked = false;
+        }
+    }
+    
+    // Регистрируем обнаруженных потомков в истории
+    if (patriarch_found) {
+        for (int i = 0; i < (int)currentGrid->size(); ++i) {
+            auto& cell = (*currentGrid)[i];
+            if (cell.animal.alive && cell.animal.is_tracked && cell.animal.id != id) {
+                dynasty_tracker.handleBirth(cell.animal, cell.animal.birth_tick, i % width, i / width);
+            }
+        }
+    }
+}
+
 void Simulation::removeAnimals(int count) {
     std::mt19937 rng(std::random_device{}());
     std::vector<int> alive_indices;
@@ -1214,7 +1293,9 @@ void Simulation::removeAnimals(int count) {
         int idx = alive_indices[i];
         (*currentGrid)[idx].animal.alive = false;
         (*currentGrid)[idx].animal.death_reason = DeathReason::STARVATION;
-        dynasty_tracker.handleDeath((*currentGrid)[idx].animal.id, DeathReason::STARVATION, idx % width, idx / width, 0.0f);
+        if ((*currentGrid)[idx].animal.is_tracked) {
+            dynasty_tracker.handleDeath((*currentGrid)[idx].animal.id, DeathReason::STARVATION, idx % width, idx / width, 0.0f);
+        }
     }
 }
 

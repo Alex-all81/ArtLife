@@ -33,6 +33,7 @@ public:
     
     // --- Потокобезопасный трекер династии особи ---
     DynastyTracker dynasty_tracker;
+    void setTrackedPatriarch(uint32_t id, int x, int y);
     
     // --- Конфигурация мира ---
     WorldConfig config;

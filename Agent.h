@@ -110,6 +110,7 @@ struct Animal {
     int age = 0;
     float energy = 10.0f;
     bool alive = false;
+    bool is_tracked = false;
     int orig_idx = -1;
     uint8_t species_signature = 0;
     float actual_size = 0.1f;

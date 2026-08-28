@@ -1226,14 +1226,12 @@ void GUI::renderImGui() {
                 ImGui::Separator();
                 if (ImGui::Button("Track Animal & Offspring")) {
                     uint32_t aid = cell.animal.id;
-                    Animal copy = cell.animal;
-                    int tick = simulation.getTick();
                     int sx = selected_x;
                     int sy = selected_y;
                     {
                         std::lock_guard<std::mutex> lock(actionMutex);
-                        actionQueue.push([this, aid, copy, tick, sx, sy]() {
-                            simulation.dynasty_tracker.setPatriarch(aid, copy, tick, sx, sy);
+                        actionQueue.push([this, aid, sx, sy]() {
+                            simulation.setTrackedPatriarch(aid, sx, sy);
                         });
                     }
                     show_tracker_window = true;
@@ -1289,8 +1287,8 @@ void GUI::renderImGui() {
             }
             ImGui::Separator();
             
-            // Задаем высоту таблицы 300px и разрешаем прокрутку по горизонтали и вертикали, чтобы контент не сжимался
-            if (ImGui::BeginTable("DynastyTable", 13, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, 300))) {
+            // Задаем высоту таблицы так, чтобы она заполняла все оставшееся пространство окна (ImVec2(0, -1)), делегируя вертикальный скролл внутреннему скроллбару таблицы
+            if (ImGui::BeginTable("DynastyTable", 13, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, -1))) {
                 ImGui::TableSetupColumn("ID");
                 ImGui::TableSetupColumn("Parent ID");
                 ImGui::TableSetupColumn("Born (Tick)");
