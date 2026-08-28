@@ -149,6 +149,60 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     }
 }
 
+void shareEnergyAltruistically(BehaviorContext& ctx) {
+    if (ctx.animal.genes.altruism <= 0.1f || ctx.animal.genes.socialBias <= 0.0f) return;
+    
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
+    // Делимся только если у самого взрослого есть избыток сытости
+    if (ctx.animal.energy < maxEnergy * 0.6f) return;
+    
+    float pool = ctx.animal.energy - (maxEnergy * 0.5f); // резервируем себе 50% сытости
+    float share_amount = pool * ctx.animal.genes.altruism * 0.3f; // отдаем порцию сытости
+    
+    if (share_amount <= 0.1f) return;
+    
+    // Ищем самого голодного сородича из своего клана на соседних клетках
+    int best_ally_idx = -1;
+    float lowest_energy_ratio = 1.0f;
+    
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            int ax = (ctx.x + dx + ctx.width) % ctx.width;
+            int ay = (ctx.y + dy + ctx.height) % ctx.height;
+            int aIdx = ay * ctx.width + ax;
+            
+            Cell& nCell = const_cast<Cell&>(ctx.currentGrid[aIdx]);
+            if (nCell.animal.alive && nCell.animal.id != ctx.animal.id) {
+                if (nCell.animal.species_signature == ctx.animal.species_signature) {
+                    float ally_max = nCell.animal.actual_size * 10.0f;
+                    float ratio = nCell.animal.energy / ally_max;
+                    if (ratio < lowest_energy_ratio && ratio < 0.5f) { // помогаем только тем, кто сыт менее чем на 50%
+                        lowest_energy_ratio = ratio;
+                        best_ally_idx = aIdx;
+                    }
+                }
+            }
+        }
+    }
+    
+    if (best_ally_idx != -1) {
+        // Передаем энергию голодному сородичу (детенышу или раненому товарищу)
+        Cell& targetCell = const_cast<Cell&>(ctx.currentGrid[best_ally_idx]);
+        while (ctx.nextGrid[best_ally_idx].lock.test_and_set(std::memory_order_acquire));
+        
+        float target_max = targetCell.animal.actual_size * 10.0f;
+        float space = target_max - targetCell.animal.energy;
+        float actual_transferred = std::min(share_amount, space);
+        
+        if (actual_transferred > 0.0f) {
+            targetCell.animal.energy += actual_transferred;
+            ctx.animal.energy -= actual_transferred;
+        }
+        ctx.nextGrid[best_ally_idx].lock.clear(std::memory_order_release);
+    }
+}
+
 void processFeeding(BehaviorContext& ctx, bool& ate) {
     int idx = ctx.y * ctx.width + ctx.x;
     Cell& cCell = const_cast<Cell&>(ctx.currentGrid[idx]);
@@ -157,6 +211,8 @@ void processFeeding(BehaviorContext& ctx, bool& ate) {
     if (!ate) {
         eatCarrion(ctx, cCell, ate);
     }
+    
+    shareEnergyAltruistically(ctx);
 }
 
 // ==========================================
