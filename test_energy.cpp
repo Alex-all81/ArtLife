@@ -184,8 +184,8 @@ void testEcosystemCollapseInDarkness() {
 
 // Объявим внешние методы Simulation для изоляционного тестирования
 float getMetabolicRate(const Animal& a);
-void deductMoveEnergy(Animal& a, float speed);
-float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id);
+void deductMoveEnergy(Animal& a, float speed, const Simulation& sim);
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id, const Simulation& sim);
 
 // Тест 4: Проверка онтогенеза и взросления
 void testOntogenyAndMaturation() {
@@ -224,6 +224,7 @@ void testOntogenyAndMaturation() {
 // Тест 5: Проверка нелинейной биомеханики (Закон Клейбера и сопротивление бегу)
 void testBiomechanicsCorrelations() {
     std::cout << "\n[Test 5] Running: Biomechanics and Kleiber's Law..." << std::endl;
+    Simulation sim("config.json");
     
     Animal small_a;
     small_a.genes.size = 1.0f;
@@ -252,12 +253,12 @@ void testBiomechanicsCorrelations() {
     runner.energy = 100.0f;
     
     // Бег со скоростью 1.0
-    deductMoveEnergy(runner, 1.0f);
+    deductMoveEnergy(runner, 1.0f, sim);
     float cost_slow = 100.0f - runner.energy;
     
     // Бег со скоростью 2.0
     runner.energy = 100.0f;
-    deductMoveEnergy(runner, 2.0f);
+    deductMoveEnergy(runner, 2.0f, sim);
     float cost_fast = 100.0f - runner.energy;
     
     // Потери энергии на скорости 2.0 должны быть строго БОЛЬШЕ чем удвоенные потери на скорости 1.0 за счет квадратичного сопротивления
@@ -271,6 +272,7 @@ void testBiomechanicsCorrelations() {
 // Тест 6: Проверка непрерывного кооперативного буста
 void testCooperativeCombatBoost() {
     std::cout << "\n[Test 6] Running: Cooperative Combat and Synergy Boost..." << std::endl;
+    Simulation sim("config.json");
     
     std::vector<Cell> grid(9);
     
@@ -304,12 +306,12 @@ void testCooperativeCombatBoost() {
     grid[3].animal.alive = true;
     
     // Буст для центральной особи (должен быть > 0 из-за соплеменника ally)
-    float boost = getCooperationBoost(central, 1, 1, 3, 3, grid, 999);
+    float boost = getCooperationBoost(central, 1, 1, 3, 3, grid, 999, sim);
     std::cout << "Cooperation boost from herd: " << boost << std::endl;
     assert(boost > 0.0f);
     
     // Буст для одиночки stranger (должен быть равен ровно 0, т.к. socialBias <= 0)
-    float stranger_boost = getCooperationBoost(stranger, 0, 1, 3, 3, grid, 999);
+    float stranger_boost = getCooperationBoost(stranger, 0, 1, 3, 3, grid, 999, sim);
     assert(stranger_boost == 0.0f);
     
     std::cout << "[Test 6] PASSED!" << std::endl;

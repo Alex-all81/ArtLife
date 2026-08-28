@@ -27,6 +27,7 @@ uint8_t calculateSpeciesSignature(const Genes& genes) {
 }
 
 struct BehaviorContext {
+    Simulation& sim;
     Animal& animal;
     int x, y;
     int width, height;
@@ -90,24 +91,24 @@ void handleDeath(BehaviorContext& ctx, float maxEnergy) {
 // 2. Вспомогательные функции питания
 // ==========================================
 
-float getHerbivoreEfficiency(const Animal& a) {
+float getHerbivoreEfficiency(const Animal& a, const Simulation& sim) {
     if (!a.isMature()) {
-        // Детская диета: все малыши могут переваривать траву с эффективностью не менее 50%
-        return std::max(0.5f, 0.8f - 0.6f * a.genes.dietBias);
+        // Детская диета: все малыши могут переваривать траву с эффективностью не менее const_child_eff_boost
+        return std::max(sim.const_child_eff_boost, 0.8f - 0.6f * a.genes.dietBias);
     }
     return 0.8f - 0.6f * a.genes.dietBias;
 }
 
-float getCarnivoreEfficiency(const Animal& a) {
+float getCarnivoreEfficiency(const Animal& a, const Simulation& sim) {
     if (!a.isMature()) {
-        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее 50%
-        return std::max(0.5f, 0.2f + 0.6f * a.genes.dietBias);
+        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее const_child_eff_boost
+        return std::max(sim.const_child_eff_boost, 0.2f + 0.6f * a.genes.dietBias);
     }
     return 0.2f + 0.6f * a.genes.dietBias;
 }
 
 void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
-    float herbEff = getHerbivoreEfficiency(ctx.animal);
+    float herbEff = getHerbivoreEfficiency(ctx.animal, ctx.sim);
     bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias < 1.0f);
     if (!can_eat || cCell.plant_count == 0 || herbEff <= 0.0f) return;
     
@@ -131,7 +132,7 @@ void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
 }
 
 void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
-    float carnEff = getCarnivoreEfficiency(ctx.animal);
+    float carnEff = getCarnivoreEfficiency(ctx.animal, ctx.sim);
     bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias > 0.0f);
     if (!can_eat || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
     
@@ -150,14 +151,14 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
 }
 
 void shareEnergyAltruistically(BehaviorContext& ctx) {
-    if (ctx.animal.genes.altruism <= 0.1f || ctx.animal.genes.socialBias <= 0.0f) return;
+    if (ctx.animal.genes.altruism <= ctx.sim.const_altruism_threshold || ctx.animal.genes.socialBias <= 0.0f) return;
     
     float maxEnergy = ctx.animal.actual_size * 10.0f;
     // Делимся только если у самого взрослого есть избыток сытости
-    if (ctx.animal.energy < maxEnergy * 0.6f) return;
+    if (ctx.animal.energy < maxEnergy * ctx.sim.const_altruism_parent_threshold) return;
     
-    float pool = ctx.animal.energy - (maxEnergy * 0.5f); // резервируем себе 50% сытости
-    float share_amount = pool * ctx.animal.genes.altruism * 0.3f; // отдаем порцию сытости
+    float pool = ctx.animal.energy - (maxEnergy * ctx.sim.const_altruism_parent_reserve); // резервируем себе часть сытости
+    float share_amount = pool * ctx.animal.genes.altruism * ctx.sim.const_altruism_transfer_mult; // отдаем порцию сытости
     
     if (share_amount <= 0.1f) return;
     
@@ -177,7 +178,7 @@ void shareEnergyAltruistically(BehaviorContext& ctx) {
                 if (nCell.animal.species_signature == ctx.animal.species_signature) {
                     float ally_max = nCell.animal.actual_size * 10.0f;
                     float ratio = nCell.animal.energy / ally_max;
-                    if (ratio < lowest_energy_ratio && ratio < 0.5f) { // помогаем только тем, кто сыт менее чем на 50%
+                    if (ratio < lowest_energy_ratio && ratio < ctx.sim.const_altruism_target_threshold) { // помогаем только тем, кто сыт менее порога
                         lowest_energy_ratio = ratio;
                         best_ally_idx = aIdx;
                     }
@@ -264,7 +265,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.orig_idx = -1;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
-    child.maturation_age = static_cast<int>(child.genes.size * 12.0f) + 10;
+    child.maturation_age = static_cast<int>(child.genes.size * ctx.sim.const_maturation_mult) + ctx.sim.const_maturation_add;
     child.actual_size = child.genes.size * 0.2f;
     child.species_signature = calculateSpeciesSignature(child.genes);
     
@@ -276,7 +277,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     ctx.animal.energy -= repro_cost;
     
     float rand_bonus = getRandFloat(ctx.rng) * (ctx.base_max_age * 0.5f);
-    child.max_age = static_cast<int>(ctx.base_max_age) + static_cast<int>(child.genes.size * child.genes.size * 5.0f) + static_cast<int>(rand_bonus);
+    child.max_age = static_cast<int>(ctx.base_max_age) + static_cast<int>(child.genes.size * child.genes.size * ctx.sim.const_lifespan_mult) + static_cast<int>(rand_bonus);
     
     spawnChild(ctx, child);
 }
@@ -410,10 +411,10 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 
 } // namespace
 
-void deductMoveEnergy(Animal& a, float speed) {
+void deductMoveEnergy(Animal& a, float speed, const Simulation& sim) {
     // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
     float base_step_cost = 0.5f;
-    float quadratic_drag = speed * speed * a.actual_size * 2.5f;
+    float quadratic_drag = speed * speed * a.actual_size * sim.const_drag_mult;
     float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
     
     a.energy = std::max(0.0f, a.energy - total_cost);
@@ -436,7 +437,7 @@ void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float 
 
 } // namespace
 
-float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id) {
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id, const Simulation& sim) {
     if (a.genes.socialBias <= 0.0f) return 0.0f;
     
     float boost = 0.0f;
@@ -451,7 +452,7 @@ float getCooperationBoost(const Animal& a, int x, int y, int width, int height, 
             if (nCell.animal.alive && nCell.animal.id != a.id && nCell.animal.id != skip_id) {
                 if (nCell.animal.species_signature == a.species_signature && nCell.animal.genes.socialBias > 0.0f) {
                     float ally_power = nCell.animal.genes.power * nCell.animal.actual_size;
-                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * 0.3f;
+                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * sim.const_coop_mult;
                     boost += ally_power * synergy;
                 }
             }
@@ -476,8 +477,8 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
     int prey_y = nIdx / ctx.width;
     
     // Вычисляем непрерывный стадный буст для атаки и обороны
-    float att_boost = getCooperationBoost(ctx.animal, ctx.x, ctx.y, ctx.width, ctx.height, ctx.currentGrid, prey.id);
-    float def_boost = getCooperationBoost(prey, prey_x, prey_y, ctx.width, ctx.height, ctx.currentGrid, ctx.animal.id);
+    float att_boost = getCooperationBoost(ctx.animal, ctx.x, ctx.y, ctx.width, ctx.height, ctx.currentGrid, prey.id, ctx.sim);
+    float def_boost = getCooperationBoost(prey, prey_x, prey_y, ctx.width, ctx.height, ctx.currentGrid, ctx.animal.id, ctx.sim);
     
     float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
     float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
@@ -558,7 +559,7 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
     
     MovementTarget target = selectMoveDirection(ctx, ate);
     if (target.dx != 0 || target.dy != 0) {
-        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed);
+        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed, ctx.sim);
         if (ctx.animal.energy <= 0) {
             attacker_survived = false;
             int deathIdx = curr_y * ctx.width + curr_x;
@@ -641,6 +642,18 @@ Simulation::Simulation(const std::string& configFile) {
     initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
     maxAge = config.value("base_max_age", 250);
 
+    const_maturation_mult = config.value("maturation_mult", 12.0f);
+    const_maturation_add = config.value("maturation_add", 10.0f);
+    const_lifespan_mult = config.value("lifespan_mult", 5.0f);
+    const_coop_mult = config.value("coop_mult", 0.3f);
+    const_altruism_threshold = config.value("altruism_threshold", 0.1f);
+    const_altruism_parent_threshold = config.value("altruism_parent_threshold", 0.6f);
+    const_altruism_parent_reserve = config.value("altruism_parent_reserve", 0.5f);
+    const_altruism_transfer_mult = config.value("altruism_transfer_mult", 0.3f);
+    const_altruism_target_threshold = config.value("altruism_target_threshold", 0.5f);
+    const_child_eff_boost = config.value("child_eff_boost", 0.5f);
+    const_drag_mult = config.value("drag_mult", 2.5f);
+
     record_interval = config.value("record_interval", 500);
     records_dir = config.value("records_dir", "records");
     saves_dir = config.value("saves_dir", "saves");
@@ -701,13 +714,13 @@ void Simulation::addAnimals(int count) {
             a.genes.socialBias = (float)(rng() % 200) / 100.0f - 1.0f;
             a.genes.altruism = (float)(rng() % 100) / 100.0f;
             
-            a.maturation_age = static_cast<int>(a.genes.size * 12.0f) + 10;
+            a.maturation_age = static_cast<int>(a.genes.size * const_maturation_mult) + const_maturation_add;
             a.age = a.maturation_age;
             a.actual_size = a.genes.size;
             a.energy = a.actual_size * 10.0f * 0.5f;
             
             float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (maxAge * 0.5f);
-            a.max_age = maxAge + static_cast<int>(a.genes.size * a.genes.size * 5.0f) + static_cast<int>(rand_bonus);
+            a.max_age = maxAge + static_cast<int>(a.genes.size * a.genes.size * const_lifespan_mult) + static_cast<int>(rand_bonus);
             
             a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
@@ -950,6 +963,7 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
 
     if (animal_active) {
         BehaviorContext ctx {
+            *this,
             cCell.animal, x, y, width, height,
             *currentGrid, *nextGrid, rng,
             sunlight_base, fertility_decay, mutation_step, replace_factor,
@@ -1089,6 +1103,19 @@ void Simulation::restart(const std::string& configFile) {
     mutation_step = config.value("mutation_step", 0.1f);
     replace_factor = config.value("replace_factor", 0.1f);
     initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
+    maxAge = config.value("base_max_age", 250);
+
+    const_maturation_mult = config.value("maturation_mult", 12.0f);
+    const_maturation_add = config.value("maturation_add", 10.0f);
+    const_lifespan_mult = config.value("lifespan_mult", 5.0f);
+    const_coop_mult = config.value("coop_mult", 0.3f);
+    const_altruism_threshold = config.value("altruism_threshold", 0.1f);
+    const_altruism_parent_threshold = config.value("altruism_parent_threshold", 0.6f);
+    const_altruism_parent_reserve = config.value("altruism_parent_reserve", 0.5f);
+    const_altruism_transfer_mult = config.value("altruism_transfer_mult", 0.3f);
+    const_altruism_target_threshold = config.value("altruism_target_threshold", 0.5f);
+    const_child_eff_boost = config.value("child_eff_boost", 0.5f);
+    const_drag_mult = config.value("drag_mult", 2.5f);
 
     int numAnimals = config.value("initial_animals", 1000);
     int numPlants = config.value("initial_plants", 5000);
