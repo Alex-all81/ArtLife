@@ -963,9 +963,16 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
     processPlantsFlat(idx, x, y, rng);
 }
 
+const uint32_t SNAPSHOT_MAGIC = 0x414C4946; // "ALIF" (Art Life)
+const uint32_t SNAPSHOT_VERSION = 2; // версия формата с онтогенезом и макс возрастом
+
 void Simulation::saveSnapshot(const std::string& filepath) {
     std::ofstream out(filepath, std::ios::binary);
     if (!out) return;
+
+    // Пишем магию и версию
+    out.write(reinterpret_cast<const char*>(&SNAPSHOT_MAGIC), sizeof(SNAPSHOT_MAGIC));
+    out.write(reinterpret_cast<const char*>(&SNAPSHOT_VERSION), sizeof(SNAPSHOT_VERSION));
 
     out.write(reinterpret_cast<const char*>(&tick), sizeof(tick));
     out.write(reinterpret_cast<const char*>(&width), sizeof(width));
@@ -988,6 +995,16 @@ void Simulation::saveSnapshot(const std::string& filepath) {
 bool Simulation::loadSnapshot(const std::string& filepath) {
     std::ifstream in(filepath, std::ios::binary);
     if (!in) return false;
+
+    // Проверяем магию и версию
+    uint32_t r_magic = 0;
+    uint32_t r_version = 0;
+    in.read(reinterpret_cast<char*>(&r_magic), sizeof(r_magic));
+    in.read(reinterpret_cast<char*>(&r_version), sizeof(r_version));
+
+    if (r_magic != SNAPSHOT_MAGIC || r_version != SNAPSHOT_VERSION) {
+        return false;
+    }
 
     int r_tick, r_w, r_h;
     in.read(reinterpret_cast<char*>(&r_tick), sizeof(r_tick));
