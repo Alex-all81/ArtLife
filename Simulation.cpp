@@ -845,6 +845,8 @@ void Simulation::update() {
                     if (orig != -1 && animalKilled[orig].load(std::memory_order_relaxed)) {
                         float energy = (*nextGrid)[idx].animal.energy;
                         (*nextGrid)[idx].animal.alive = false;
+                        (*nextGrid)[idx].animal.death_reason = DeathReason::COMBAT;
+                        recordDeath((*nextGrid)[idx].animal.id, DeathReason::COMBAT);
                         (*nextGrid)[idx].carrion += energy * 0.8f;
                         (*nextGrid)[idx].fertility += energy * 0.2f;
                     }
@@ -1170,7 +1172,12 @@ void Simulation::removeAnimals(int count) {
     }
     std::shuffle(alive_indices.begin(), alive_indices.end(), rng);
     int to_remove = std::min(count, (int)alive_indices.size());
-    for (int i = 0; i < to_remove; ++i) (*currentGrid)[alive_indices[i]].animal.alive = false;
+    for (int i = 0; i < to_remove; ++i) {
+        int idx = alive_indices[i];
+        (*currentGrid)[idx].animal.alive = false;
+        (*currentGrid)[idx].animal.death_reason = DeathReason::STARVATION;
+        recordDeath((*currentGrid)[idx].animal.id, DeathReason::STARVATION);
+    }
 }
 
 void Simulation::removePlants(int count) {
