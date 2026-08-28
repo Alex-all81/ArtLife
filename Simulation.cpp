@@ -513,9 +513,11 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ultimate_moved = true;
         
         while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
-        ctx.nextGrid[nIdx].animal = prey;
-        ctx.nextGrid[nIdx].animal.alive = false;
-        ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        if (!ctx.nextGrid[nIdx].animal.alive) {
+            ctx.nextGrid[nIdx].animal = prey;
+            ctx.nextGrid[nIdx].animal.alive = false;
+            ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        }
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
         
         if (prey.is_tracked) {
@@ -531,9 +533,11 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         int deathIdx = curr_y * ctx.width + curr_x;
         
         while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
-        ctx.nextGrid[deathIdx].animal = ctx.animal;
-        ctx.nextGrid[deathIdx].animal.alive = false;
-        ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        if (!ctx.nextGrid[deathIdx].animal.alive) {
+            ctx.nextGrid[deathIdx].animal = ctx.animal;
+            ctx.nextGrid[deathIdx].animal.alive = false;
+            ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        }
         ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
         
         if (ctx.animal.is_tracked) {
@@ -546,15 +550,19 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         int deathIdx = curr_y * ctx.width + curr_x;
         
         while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
-        ctx.nextGrid[deathIdx].animal = ctx.animal;
-        ctx.nextGrid[deathIdx].animal.alive = false;
-        ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        if (!ctx.nextGrid[deathIdx].animal.alive) {
+            ctx.nextGrid[deathIdx].animal = ctx.animal;
+            ctx.nextGrid[deathIdx].animal.alive = false;
+            ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        }
         ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
         
         while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
-        ctx.nextGrid[nIdx].animal = prey;
-        ctx.nextGrid[nIdx].animal.alive = false;
-        ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        if (!ctx.nextGrid[nIdx].animal.alive) {
+            ctx.nextGrid[nIdx].animal = prey;
+            ctx.nextGrid[nIdx].animal.alive = false;
+            ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        }
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
         
         if (ctx.animal.is_tracked) {
@@ -643,9 +651,11 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
             int deathIdx = curr_y * ctx.width + curr_x;
             
             while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
-            ctx.nextGrid[deathIdx].animal = ctx.animal;
-            ctx.nextGrid[deathIdx].animal.alive = false;
-            ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
+            if (!ctx.nextGrid[deathIdx].animal.alive) {
+                ctx.nextGrid[deathIdx].animal = ctx.animal;
+                ctx.nextGrid[deathIdx].animal.alive = false;
+                ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
+            }
             ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
             
             if (ctx.animal.is_tracked) {
@@ -699,8 +709,10 @@ void processAnimalLifecycle(BehaviorContext& ctx) {
         
         int idx = ctx.y * ctx.width + ctx.x;
         while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
-        ctx.nextGrid[idx].animal = ctx.animal;
-        ctx.nextGrid[idx].animal.alive = false;
+        if (!ctx.nextGrid[idx].animal.alive) {
+            ctx.nextGrid[idx].animal = ctx.animal;
+            ctx.nextGrid[idx].animal.alive = false;
+        }
         ctx.nextGrid[idx].lock.clear(std::memory_order_release);
         
         if (ctx.animal.is_tracked) {
