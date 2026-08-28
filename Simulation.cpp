@@ -640,8 +640,8 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
             bool moved = false;
             
             if (ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
-                // Только хищники могут наступать на чужие занятые клетки, инициируя бой за них!
-                if (ctx.animal.genes.dietBias > 0.0f) {
+                // Только хищники (dietBias >= 0.5) могут наступать на чужие занятые клетки, инициируя бой за них!
+                if (ctx.animal.genes.dietBias >= 0.5f) {
                     handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
                 } else {
                     // Травоядные не могут наступать на занятые клетки - движение отменяется, остаемся на месте!
