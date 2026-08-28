@@ -107,6 +107,7 @@ struct Animal {
     uint8_t species_signature = 0;
     float actual_size = 0.1f;
     int maturation_age = 0;
+    int max_age = 250;
 
     bool isMature() const { return age >= maturation_age; }
 };

@@ -54,9 +54,8 @@ float getMetabolicRate(const Animal& a) {
     return base_metabolism + sensory_cost + 0.3f;
 }
 
-bool isDead(const Animal& a, int maxAge) {
-    int animalMaxAge = maxAge + static_cast<int>(a.genes.size * a.genes.size * 5.0f);
-    return a.energy <= 0.0f || a.age >= animalMaxAge;
+bool isDead(const Animal& a) {
+    return a.energy <= 0.0f || a.age >= a.max_age;
 }
 
 void processMetabolism(BehaviorContext& ctx) {
@@ -189,7 +188,11 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.actual_size = child.genes.size * 0.2f;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
-    child.maturation_age = static_cast<int>(child.genes.size * 5.0f) + 20;
+    child.maturation_age = static_cast<int>(child.genes.size * 12.0f) + 10;
+    
+    float rand_bonus = getRandFloat(ctx.rng) * (ctx.base_max_age * 0.5f);
+    child.max_age = static_cast<int>(ctx.base_max_age) + static_cast<int>(child.genes.size * child.genes.size * 5.0f) + static_cast<int>(rand_bonus);
+    
     child.species_signature = calculateSpeciesSignature(child.genes);
     spawnChild(ctx, child);
 }
@@ -498,7 +501,7 @@ void processAnimalLifecycle(BehaviorContext& ctx) {
     
     float maxEnergy = ctx.animal.actual_size * 10.0f;
 
-    if (isDead(ctx.animal, static_cast<int>(ctx.base_max_age))) {
+    if (isDead(ctx.animal)) {
         handleDeath(ctx, maxEnergy);
         return;
     }
@@ -610,6 +613,9 @@ void Simulation::addAnimals(int count) {
             a.age = a.maturation_age;
             a.actual_size = a.genes.size;
             a.energy = a.actual_size * 10.0f * 0.5f;
+            
+            float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (maxAge * 0.5f);
+            a.max_age = maxAge + static_cast<int>(a.genes.size * a.genes.size * 5.0f) + static_cast<int>(rand_bonus);
             
             a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
