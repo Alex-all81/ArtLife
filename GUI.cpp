@@ -546,6 +546,8 @@ void GUI::drawLegend() {
             if (isHighlighting) {
                 if (currentViewMode == VIEW_PLANTS_ONLY) {
                     ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of plant cells", currentHighlightPercentage);
+                } else if (currentViewMode == VIEW_HEATMAP_FERTILITY) {
+                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of landscape", currentHighlightPercentage);
                 } else {
                     ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
                 }
@@ -917,7 +919,13 @@ void GUI::renderImGui() {
         }
     snapshotRequested = true; 
 	
-    int totalCountForHighlight = (currentViewMode == VIEW_PLANTS_ONLY) ? plantCellsCount : animalCount;
+    int totalCountForHighlight = animalCount;
+    if (currentViewMode == VIEW_PLANTS_ONLY) {
+        totalCountForHighlight = plantCellsCount;
+    } else if (currentViewMode == VIEW_HEATMAP_FERTILITY) {
+        totalCountForHighlight = static_cast<int>(grid.size()); // Считаем процент от общей площади ландшафта
+    }
+    
     if (totalCountForHighlight > 0) {
         currentHighlightPercentage = (static_cast<float>(highlightedCount) / totalCountForHighlight) * 100.0f;
     } else {
