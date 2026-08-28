@@ -30,7 +30,7 @@ private:
 public:
     DynastyTracker() = default;
 
-    void setPatriarch(uint32_t id, const Animal& p, int tick) {
+    void setPatriarch(uint32_t id, const Animal& p, int tick, int x, int y) {
         std::lock_guard<std::mutex> lock(mtx);
         patriarch_id = id;
         history.clear();
@@ -47,8 +47,8 @@ public:
             info.actual_size = p.actual_size;
             info.max_age = p.max_age;
             info.alive = p.alive;
-            info.last_x = -1;
-            info.last_y = -1;
+            info.last_x = x;
+            info.last_y = y;
             info.death_reason = p.death_reason;
 
             history.push_back(info);

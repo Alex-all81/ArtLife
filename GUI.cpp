@@ -1228,10 +1228,12 @@ void GUI::renderImGui() {
                     uint32_t aid = cell.animal.id;
                     Animal copy = cell.animal;
                     int tick = simulation.getTick();
+                    int sx = selected_x;
+                    int sy = selected_y;
                     {
                         std::lock_guard<std::mutex> lock(actionMutex);
-                        actionQueue.push([this, aid, copy, tick]() {
-                            simulation.dynasty_tracker.setPatriarch(aid, copy, tick);
+                        actionQueue.push([this, aid, copy, tick, sx, sy]() {
+                            simulation.dynasty_tracker.setPatriarch(aid, copy, tick, sx, sy);
                         });
                     }
                     show_tracker_window = true;
@@ -1302,6 +1304,10 @@ void GUI::renderImGui() {
                 ImGui::TableSetupColumn("Social");
                 ImGui::TableSetupColumn("Altruism");
                 ImGui::TableSetupColumn("Coords (X, Y)");
+                
+                // Замораживаем первую строку (шапку), чтобы она стояла на месте при прокрутке!
+                ImGui::TableSetupScrollFreeze(0, 1);
+                
                 ImGui::TableHeadersRow();
                 
                 for (size_t i = 0; i < tracker_history.size(); ++i) {
