@@ -1132,7 +1132,7 @@ void GUI::renderImGui() {
             }
         }
         
-        if (tx != -1 && ty != -1 && is_alive) {
+        if (tx != -1 && ty != -1) {
             float cell_w = imgSize.x / simulation.getWidth();
             float cell_h = imgSize.y / simulation.getHeight();
             ImVec2 center(
@@ -1140,10 +1140,17 @@ void GUI::renderImGui() {
                 imgMin.y + (ty + 0.5f) * cell_h
             );
             float radius = std::max(6.0f, cell_w * 2.0f);
-            
             float pulse = 1.0f + 0.25f * std::sin(ImGui::GetTime() * 8.0f);
-            ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(0, 255, 255, 255), 16, 2.0f);
-            ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(0, 255, 255, 120));
+            
+            if (is_alive) {
+                // Живые: пульсирующий голубой кружок
+                ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(0, 255, 255, 255), 16, 2.0f);
+                ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(0, 255, 255, 120));
+            } else {
+                // Мёртвые: пульсирующий красный/оранжевый кружок на месте гибели
+                ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(255, 100, 100, 255), 16, 2.0f);
+                ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(255, 100, 100, 100));
+            }
         }
     }
     

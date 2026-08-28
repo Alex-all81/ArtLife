@@ -243,16 +243,19 @@ void mutateGenes(Genes& childGenes, std::mt19937& rng, float mutation_step, floa
     }
 }
 
-void spawnChild(BehaviorContext& ctx, const Animal& child) {
+int spawnChild(BehaviorContext& ctx, const Animal& child) {
     int dx = (ctx.rng() % 3) - 1;
     int dy = (ctx.rng() % 3) - 1;
     int nIdx = ((ctx.y + dy + ctx.height) % ctx.height) * ctx.width + ((ctx.x + dx + ctx.width) % ctx.width);
     
+    int spawnedIdx = -1;
     while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
     if (!ctx.nextGrid[nIdx].animal.alive) {
         ctx.nextGrid[nIdx].animal = child;
+        spawnedIdx = nIdx;
     }
     ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+    return spawnedIdx;
 }
 
 void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
@@ -276,14 +279,16 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     
     float repro_cost = child_max_energy;
     if (ctx.animal.energy <= repro_cost + 1.0f) return;
-    ctx.animal.energy -= repro_cost;
     
     float rand_bonus = getRandFloat(ctx.rng) * (ctx.sim.config.base_max_age * 0.5f);
     child.max_age = ctx.sim.config.base_max_age + static_cast<int>(child.genes.size * child.genes.size * ctx.sim.config.lifespan_mult) + static_cast<int>(rand_bonus);
     
-    spawnChild(ctx, child);
-    ctx.sim.cumulative_animal_count++;
-    ctx.sim.dynasty_tracker.handleBirth(child, ctx.sim.getTick());
+    int spawnedIdx = spawnChild(ctx, child);
+    if (spawnedIdx != -1) {
+        ctx.animal.energy -= repro_cost;
+        ctx.sim.cumulative_animal_count++;
+        ctx.sim.dynasty_tracker.handleBirth(child, ctx.sim.getTick(), spawnedIdx % ctx.width, spawnedIdx / ctx.width);
+    }
 }
 
 // ==========================================

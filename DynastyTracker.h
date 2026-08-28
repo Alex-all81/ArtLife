@@ -61,7 +61,7 @@ public:
         return patriarch_id;
     }
 
-    void handleBirth(const Animal& child, int tick) {
+    void handleBirth(const Animal& child, int tick, int x, int y) {
         std::lock_guard<std::mutex> lock(mtx);
         if (patriarch_id == 0) return;
 
@@ -81,8 +81,8 @@ public:
                 info.actual_size = child.actual_size;
                 info.max_age = child.max_age;
                 info.alive = true;
-                info.last_x = -1;
-                info.last_y = -1;
+                info.last_x = x;
+                info.last_y = y;
                 info.death_reason = DeathReason::ALIVE;
 
                 history.push_back(info);
