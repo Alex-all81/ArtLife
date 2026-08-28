@@ -108,6 +108,8 @@ struct Animal {
     float actual_size = 0.1f;
     int maturation_age = 0;
     int max_age = 250;
+    uint32_t parent_id = 0;
+    int birth_tick = 0;
 
     bool isMature() const { return age >= maturation_age; }
 };

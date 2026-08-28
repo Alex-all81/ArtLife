@@ -263,6 +263,8 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.id = ctx.rng();
     child.age = 0;
     child.orig_idx = -1;
+    child.parent_id = ctx.animal.id;
+    child.birth_tick = ctx.sim.getTick();
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
     child.maturation_age = static_cast<int>(child.genes.size * ctx.sim.config.maturation_mult) + ctx.sim.config.maturation_add;
