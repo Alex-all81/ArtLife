@@ -1,6 +1,7 @@
 #pragma once
 #include "Agent.h"
 #include "WorldConfig.h"
+#include "DynastyTracker.h"
 #include <vector>
 #include <string>
 #include <random>
@@ -30,15 +31,8 @@ public:
     std::atomic<uint64_t> cumulative_animal_count{0};
     std::atomic<uint32_t> next_animal_id{1};
     
-    // --- Буфер гарантированной доставки смертей для GUI ---
-    std::mutex death_mutex;
-    std::vector<std::pair<uint32_t, DeathReason>> recently_deceased;
-    void recordDeath(uint32_t id, DeathReason reason);
-    
-    // --- Буфер гарантированной доставки рождений для GUI ---
-    std::mutex birth_mutex;
-    std::vector<Animal> recently_born;
-    void recordBirth(const Animal& a);
+    // --- Потокобезопасный трекер династии особи ---
+    DynastyTracker dynasty_tracker;
     
     // --- Конфигурация мира ---
     WorldConfig config;

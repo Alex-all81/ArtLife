@@ -170,24 +170,7 @@ private:
     RingBuffer<float> historyPlants;
 
     // --- Система наблюдения за особью и потомством ---
-    struct TrackedAnimalInfo {
-        uint32_t id = 0;
-        uint32_t parent_id = 0;
-        Genes genes;
-        int birth_tick = 0;
-        int age = 0;
-        float energy = 0.0f;
-        float actual_size = 0.0f;
-        int max_age = 0;
-        bool alive = false;
-        int last_x = -1;
-        int last_y = -1;
-        DeathReason death_reason = DeathReason::ALIVE;
-    };
-    uint32_t tracked_animal_id = 0;
     bool show_tracker_window = false;
-    std::vector<TrackedAnimalInfo> tracker_history;
-    void updateTrackerHistory(const std::vector<Cell>& grid, int width, int height);
     uint32_t selected_dynasty_row_id = 0;
 
     // --- Система выделения ячеек на карте ---

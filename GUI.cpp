@@ -1122,7 +1122,8 @@ void GUI::renderImGui() {
     if (selected_dynasty_row_id != 0) {
         int tx = -1, ty = -1;
         bool is_alive = false;
-        for (const auto& info : tracker_history) {
+        auto local_history = simulation.dynasty_tracker.getHistorySnapshot();
+        for (const auto& info : local_history) {
             if (info.id == selected_dynasty_row_id) {
                 tx = info.last_x;
                 ty = info.last_y;
@@ -1217,8 +1218,15 @@ void GUI::renderImGui() {
                 
                 ImGui::Separator();
                 if (ImGui::Button("Track Animal & Offspring")) {
-                    tracked_animal_id = cell.animal.id;
-                    tracker_history.clear();
+                    uint32_t aid = cell.animal.id;
+                    Animal copy = cell.animal;
+                    int tick = simulation.getTick();
+                    {
+                        std::lock_guard<std::mutex> lock(actionMutex);
+                        actionQueue.push([this, aid, copy, tick]() {
+                            simulation.dynasty_tracker.setPatriarch(aid, copy, tick);
+                        });
+                    }
                     show_tracker_window = true;
                 }
             } else {
@@ -1231,7 +1239,8 @@ void GUI::renderImGui() {
 
     // --- Окно наблюдения за династией особи ---
     if (show_tracker_window) {
-        updateTrackerHistory(guiGrid, simulation.getWidth(), simulation.getHeight());
+        auto tracker_history = simulation.dynasty_tracker.getHistorySnapshot();
+        uint32_t tracked_animal_id = simulation.dynasty_tracker.getPatriarchId();
         
         ImGui::Begin("Animal Dynasty Tracker", &show_tracker_window);
         if (tracked_animal_id == 0 || tracker_history.empty()) {
@@ -1400,132 +1409,4 @@ void GUI::renderImGui() {
         ImPlot::EndPlot();
     }
     ImGui::End();
-}
-
-void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int height) {
-    if (tracked_animal_id == 0) {
-        tracker_history.clear();
-        selected_dynasty_row_id = 0;
-        return;
-    }
-
-    // 1. Выгребаем все новые гарантированные рождения из ядра!
-    std::vector<Animal> born_copy;
-    {
-        std::lock_guard<std::mutex> lock(simulation.birth_mutex);
-        born_copy = simulation.recently_born;
-        simulation.recently_born.clear();
-    }
-    
-    // Собираем все текущие ID династии в хэш-сет для быстрого поиска
-    std::unordered_set<uint32_t> tracked_dynasty_ids;
-    if (tracker_history.empty()) {
-        tracked_dynasty_ids.insert(tracked_animal_id);
-    } else {
-        for (const auto& info : tracker_history) {
-            tracked_dynasty_ids.insert(info.id);
-        }
-    }
-    
-    // Добавляем новорожденных потомков в историю рекурсивно
-    bool added_any = true;
-    while (added_any) {
-        added_any = false;
-        for (const auto& baby : born_copy) {
-            bool already_tracked = tracked_dynasty_ids.find(baby.id) != tracked_dynasty_ids.end();
-            if (!already_tracked && baby.parent_id != 0) {
-                bool parent_in_dynasty = tracked_dynasty_ids.find(baby.parent_id) != tracked_dynasty_ids.end();
-                if (parent_in_dynasty) {
-                    TrackedAnimalInfo info;
-                    info.id = baby.id;
-                    info.parent_id = baby.parent_id;
-                    info.genes = baby.genes;
-                    info.birth_tick = baby.birth_tick;
-                    info.age = baby.age;
-                    info.energy = baby.energy;
-                    info.actual_size = baby.actual_size;
-                    info.max_age = baby.max_age;
-                    info.alive = true;
-                    info.last_x = -1;
-                    info.last_y = -1;
-                    
-                    tracker_history.push_back(info);
-                    tracked_dynasty_ids.insert(baby.id);
-                    added_any = true;
-                }
-            }
-        }
-    }
-
-    // 2. Теперь выгребаем все новые гарантированные смерти из ядра!
-    std::vector<std::pair<uint32_t, DeathReason>> deceased_copy;
-    {
-        std::lock_guard<std::mutex> lock(simulation.death_mutex);
-        deceased_copy = simulation.recently_deceased;
-        simulation.recently_deceased.clear();
-    }
-    
-    for (const auto& pair : deceased_copy) {
-        uint32_t dead_id = pair.first;
-        DeathReason reason = pair.second;
-        
-        auto it = std::find_if(tracker_history.begin(), tracker_history.end(), [dead_id](const TrackedAnimalInfo& info) {
-            return info.id == dead_id;
-        });
-        if (it != tracker_history.end()) {
-            it->alive = false;
-            it->death_reason = reason;
-        }
-    }
-
-    // Помечаем всех текущих как временно «мертвых» (чтобы при отсутствии на карте списать их)
-    for (auto& info : tracker_history) {
-        if (info.alive && info.death_reason == DeathReason::ALIVE) {
-            info.death_reason = DeathReason::STARVATION; // дефолтный фолбек для пропущенных смертей
-        }
-        info.alive = false;
-    }
-
-    // 3. Сканируем сетку, чтобы обновить динамические параметры живых особей (координаты, сытость, возраст)
-    for (int i = 0; i < (int)grid.size(); ++i) {
-        const Cell& cell = grid[i];
-        if (cell.animal.alive) {
-            uint32_t aid = cell.animal.id;
-            
-            // Если этот живой объект принадлежит к нашей династии
-            if (tracked_dynasty_ids.find(aid) != tracked_dynasty_ids.end()) {
-                auto it = std::find_if(tracker_history.begin(), tracker_history.end(), [aid](const TrackedAnimalInfo& info) {
-                    return info.id == aid;
-                });
-                
-                // Если его еще нет в tracker_history (например, это сам патриарх при первой инициализации)
-                if (it == tracker_history.end() && aid == tracked_animal_id) {
-                    TrackedAnimalInfo info;
-                    info.id = cell.animal.id;
-                    info.parent_id = cell.animal.parent_id;
-                    info.genes = cell.animal.genes;
-                    info.birth_tick = cell.animal.birth_tick;
-                    info.age = cell.animal.age;
-                    info.energy = cell.animal.energy;
-                    info.actual_size = cell.animal.actual_size;
-                    info.max_age = cell.animal.max_age;
-                    info.alive = true;
-                    info.last_x = i % width;
-                    info.last_y = i / width;
-                    
-                    tracker_history.push_back(info);
-                    tracked_dynasty_ids.insert(aid);
-                } 
-                else if (it != tracker_history.end()) {
-                    it->age = cell.animal.age;
-                    it->energy = cell.animal.energy;
-                    it->actual_size = cell.animal.actual_size;
-                    it->max_age = cell.animal.max_age;
-                    it->alive = true;
-                    it->last_x = i % width;
-                    it->last_y = i / width;
-                }
-            }
-        }
-    }
 }
