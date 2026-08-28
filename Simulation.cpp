@@ -639,8 +639,15 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
             int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
             bool moved = false;
             
-            if (ctx.animal.genes.dietBias > 0.0f && ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
-                handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+            if (ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
+                // Только хищники могут наступать на чужие занятые клетки, инициируя бой за них!
+                if (ctx.animal.genes.dietBias > 0.0f) {
+                    handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+                } else {
+                    // Травоядные не могут наступать на занятые клетки - движение отменяется, остаемся на месте!
+                    ultimate_nIdx = curr_y * ctx.width + curr_x;
+                    ultimate_moved = false;
+                }
             } else {
                 curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
                 curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
