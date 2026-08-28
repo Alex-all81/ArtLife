@@ -330,12 +330,17 @@ void testEnergyConservationOnReproduction() {
     
     float initial_parent_energy = parent.energy;
     
-    // Выполняем деление (энергия делится на 40% ребенку и 60% родителю)
-    float repro_cost = parent.energy * 0.4f;
-    parent.energy -= repro_cost;
-    
+    // Новая формула деления: ребенок получает 100% своей стартовой емкости, а родитель отдает ровно столько же
     Animal child = parent;
-    child.energy = repro_cost; 
+    child.id = 101;
+    child.age = 0;
+    child.actual_size = child.genes.size * 0.2f; // 0.4f
+    
+    float child_max_energy = child.actual_size * 10.0f; // 4.0f
+    child.energy = child_max_energy;
+    
+    float repro_cost = child_max_energy; // 4.0f
+    parent.energy -= repro_cost;
     
     // Сумма энергий родителя и потомка ПОСЛЕ деления должна в точности равняться исходной энергии родителя
     float total_after = parent.energy + child.energy;

@@ -111,11 +111,22 @@ void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias < 1.0f);
     if (!can_eat || cCell.plant_count == 0 || herbEff <= 0.0f) return;
     
-    float E_avg = cCell.plant_energy / cCell.plant_count;
-    ctx.animal.energy += E_avg * herbEff;
+    int max_plants_to_eat = std::clamp(static_cast<int>(ctx.animal.actual_size), 1, static_cast<int>(cCell.plant_count));
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
+    float energy_needed = maxEnergy - ctx.animal.energy;
     
-    cCell.plant_count--;
-    cCell.plant_energy = std::max(0.0f, cCell.plant_energy - E_avg);
+    if (energy_needed <= 0.0f) return;
+    
+    float E_avg = cCell.plant_energy / cCell.plant_count;
+    float energy_per_plant = E_avg * herbEff;
+    
+    if (energy_per_plant <= 0.0f) return;
+    
+    int plants_eaten = std::clamp(static_cast<int>(std::ceil(energy_needed / energy_per_plant)), 1, max_plants_to_eat);
+    
+    ctx.animal.energy += plants_eaten * energy_per_plant;
+    cCell.plant_count -= plants_eaten;
+    cCell.plant_energy = std::max(0.0f, cCell.plant_energy - plants_eaten * E_avg);
     ate = true;
 }
 
@@ -191,23 +202,26 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     if (!ctx.animal.isMature()) return;
     if (ctx.animal.energy < maxEnergy * ctx.animal.genes.threshold) return;
     
-    float repro_cost = ctx.animal.energy * 0.4f;
-    ctx.animal.energy -= repro_cost;
-    
     Animal child = ctx.animal;
     child.id = ctx.rng();
     child.age = 0;
-    child.energy = repro_cost;
     child.orig_idx = -1;
-    child.actual_size = child.genes.size * 0.2f;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
     child.maturation_age = static_cast<int>(child.genes.size * 12.0f) + 10;
+    child.actual_size = child.genes.size * 0.2f;
+    child.species_signature = calculateSpeciesSignature(child.genes);
+    
+    float child_max_energy = child.actual_size * 10.0f;
+    child.energy = child_max_energy;
+    
+    float repro_cost = child_max_energy;
+    if (ctx.animal.energy <= repro_cost + 1.0f) return;
+    ctx.animal.energy -= repro_cost;
     
     float rand_bonus = getRandFloat(ctx.rng) * (ctx.base_max_age * 0.5f);
     child.max_age = static_cast<int>(ctx.base_max_age) + static_cast<int>(child.genes.size * child.genes.size * 5.0f) + static_cast<int>(rand_bonus);
     
-    child.species_signature = calculateSpeciesSignature(child.genes);
     spawnChild(ctx, child);
 }
 
