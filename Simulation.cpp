@@ -48,7 +48,10 @@ struct BehaviorContext {
 // ==========================================
 
 float getMetabolicRate(const Animal& a) {
-    return a.genes.size * 0.05f + (a.genes.sight + a.genes.smell) * 0.2f + 0.3f;
+    // Закон Клейбера: базовый метаболизм масштабируется сублинейно к размеру (степень 0.75)
+    float base_metabolism = std::pow(a.genes.size, 0.75f) * 0.15f;
+    float sensory_cost = (a.genes.sight + a.genes.smell) * 0.2f;
+    return base_metabolism + sensory_cost + 0.3f;
 }
 
 bool isDead(const Animal& a, int maxAge) {
