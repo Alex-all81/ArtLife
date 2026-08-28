@@ -559,15 +559,21 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
     }
 }
 
-void writeToBackupCell(BehaviorContext& ctx, int idx) {
+bool writeToBackupCell(BehaviorContext& ctx, int idx) {
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    bool success = false;
     if (!ctx.nextGrid[idx].animal.alive) {
         ctx.nextGrid[idx].animal = ctx.animal;
+        success = true;
     } else {
         ctx.nextGrid[idx].carrion += ctx.animal.energy * 0.8f;
         ctx.nextGrid[idx].fertility += ctx.animal.energy * 0.2f;
+        
+        // Животное погибает в результате коллизии движения (раздавлено/вытеснено)
+        ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, ctx.x, ctx.y, ctx.animal.energy);
     }
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+    return success;
 }
 
 void finalizeMovementPosition(BehaviorContext& ctx, bool ultimate_moved, int ultimate_nIdx) {
@@ -586,21 +592,24 @@ void finalizeMovementPosition(BehaviorContext& ctx, bool ultimate_moved, int ult
         }
     }
     
+    bool survived = true;
     if (!written) {
-        writeToBackupCell(ctx, orig_idx);
+        survived = writeToBackupCell(ctx, orig_idx);
         final_idx = orig_idx;
     }
     
-    // Синхронно обновляем данные особи в трекере династии
-    ctx.sim.dynasty_tracker.handleMove(
-        ctx.animal.id, 
-        final_idx % ctx.width, 
-        final_idx / ctx.width, 
-        ctx.animal.age, 
-        ctx.animal.energy, 
-        ctx.animal.actual_size, 
-        ctx.animal.max_age
-    );
+    // Синхронно обновляем данные особи в трекере династии, только если оно выжило
+    if (survived) {
+        ctx.sim.dynasty_tracker.handleMove(
+            ctx.animal.id, 
+            final_idx % ctx.width, 
+            final_idx / ctx.width, 
+            ctx.animal.age, 
+            ctx.animal.energy, 
+            ctx.animal.actual_size, 
+            ctx.animal.max_age
+        );
+    }
 }
 
 void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
@@ -1083,6 +1092,7 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     uint32_t next_id_val = 1;
     in.read(reinterpret_cast<char*>(&next_id_val), sizeof(next_id_val));
     next_animal_id.store(next_id_val);
+    dynasty_tracker.clear();
 
     if (r_w != width || r_h != height) {
         width = r_w;
