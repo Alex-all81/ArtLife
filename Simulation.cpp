@@ -307,7 +307,12 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 // ==========================================
 
 void deductMoveEnergy(Animal& a, float speed) {
-    a.energy = std::max(0.0f, a.energy - (a.genes.size * 0.1f + 0.5f + speed * a.genes.size * 0.25f));
+    // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
+    float base_step_cost = 0.5f;
+    float quadratic_drag = speed * speed * a.genes.size * 2.5f;
+    float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
+    
+    a.energy = std::max(0.0f, a.energy - total_cost);
 }
 
 void addCarrion(BehaviorContext& ctx, int idx, float amount) {
