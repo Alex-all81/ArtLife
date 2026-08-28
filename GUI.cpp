@@ -648,6 +648,17 @@ static bool SliderThreeHandles(const char* label, float* v_min, float* v_max, fl
     return active;
 }
 
+static std::string formatWithSeparators(int value) {
+    std::string s = std::to_string(value);
+    int start = (value < 0) ? 1 : 0;
+    int n = s.length() - 3;
+    while (n > start) {
+        s.insert(n, "'");
+        n -= 3;
+    }
+    return s;
+}
+
 void GUI::renderFileMenu() {
     ImGui::Begin("File & States");
 
@@ -931,7 +942,7 @@ void GUI::renderImGui() {
     }
 
     ImGui::Begin("Simulation Control");
-    ImGui::Text("Tick: %d", currentTick);
+    ImGui::Text("Tick: %s", formatWithSeparators(currentTick).c_str());
     
     float currentFps = ImGui::GetIO().Framerate;
     ImGui::Text("GUI FPS: %.1f (%.2f ms/frame)", currentFps, currentFps > 0.0 ? 1000.0f / currentFps : 0.0);
@@ -942,8 +953,14 @@ void GUI::renderImGui() {
     if (ImGui::Checkbox("VSync (Limit GUI FPS)", &vsyncEnabled)) {
         SDL_GL_SetSwapInterval(vsyncEnabled ? 1 : 0);
     }
-    ImGui::Text("Animals: %d | Plant Cells: %d (avg/cell: %.1f)", animalCount, plantCellsCount, plantCellsCount > 0 ? (float)plantCount / plantCellsCount : 0.0f);
-    ImGui::Text("Herb: %d | Omni: %d | Carn: %d", herbCount, omniCount, carnCount);
+    ImGui::Text("Animals: %s | Plant Cells: %s (avg/cell: %.1f)", 
+                formatWithSeparators(animalCount).c_str(), 
+                formatWithSeparators(plantCellsCount).c_str(), 
+                plantCellsCount > 0 ? (float)plantCount / plantCellsCount : 0.0f);
+    ImGui::Text("Herb: %s | Omni: %s | Carn: %s", 
+                formatWithSeparators(herbCount).c_str(), 
+                formatWithSeparators(omniCount).c_str(), 
+                formatWithSeparators(carnCount).c_str());
     ImGui::Separator();
 
     const char* viewModes[] = {
