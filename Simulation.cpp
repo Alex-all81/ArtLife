@@ -47,6 +47,8 @@ struct BehaviorContext {
 // 1. Вспомогательные функции метаболизма
 // ==========================================
 
+} // namespace
+
 float getMetabolicRate(const Animal& a) {
     // Закон Клейбера: базовый метаболизм масштабируется сублинейно к размеру (степень 0.75)
     float base_metabolism = std::pow(a.actual_size, 0.75f) * 0.15f;
@@ -57,6 +59,8 @@ float getMetabolicRate(const Animal& a) {
 bool isDead(const Animal& a) {
     return a.energy <= 0.0f || a.age >= a.max_age;
 }
+
+namespace {
 
 void processMetabolism(BehaviorContext& ctx) {
     ctx.animal.age++;
@@ -324,6 +328,8 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 // 5. Движение, Бой и Коллизии
 // ==========================================
 
+} // namespace
+
 void deductMoveEnergy(Animal& a, float speed) {
     // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
     float base_step_cost = 0.5f;
@@ -332,6 +338,8 @@ void deductMoveEnergy(Animal& a, float speed) {
     
     a.energy = std::max(0.0f, a.energy - total_cost);
 }
+
+namespace {
 
 void addCarrion(BehaviorContext& ctx, int idx, float amount) {
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
@@ -345,6 +353,8 @@ void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float 
     ctx.nextGrid[idx].fertility += fertility;
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
 }
+
+} // namespace
 
 float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id) {
     if (a.genes.socialBias <= 0.0f) return 0.0f;
@@ -369,6 +379,8 @@ float getCooperationBoost(const Animal& a, int x, int y, int width, int height, 
     }
     return boost;
 }
+
+namespace {
 
 void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& moved, bool& attacker_survived, bool& ultimate_moved, int& ultimate_nIdx) {
     Animal prey = ctx.currentGrid[nIdx].animal;

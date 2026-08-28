@@ -70,3 +70,7 @@ private:
     void processPlantsFlat(int idx, int x, int y, std::mt19937& rng);
     void ensureDirectoriesExist();
 };
+
+float getMetabolicRate(const Animal& a);
+void deductMoveEnergy(Animal& a, float speed);
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id);
