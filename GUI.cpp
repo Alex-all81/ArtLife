@@ -1409,6 +1409,28 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
         return;
     }
 
+    // 1. Сначала выгребаем все новые гарантированные смерти из ядра симуляции!
+    std::vector<std::pair<uint32_t, DeathReason>> deceased_copy;
+    {
+        std::lock_guard<std::mutex> lock(simulation.death_mutex);
+        deceased_copy = simulation.recently_deceased;
+        simulation.recently_deceased.clear();
+    }
+    
+    // Применяем новые смерти к нашей tracker_history!
+    for (const auto& pair : deceased_copy) {
+        uint32_t dead_id = pair.first;
+        DeathReason reason = pair.second;
+        
+        auto it = std::find_if(tracker_history.begin(), tracker_history.end(), [dead_id](const TrackedAnimalInfo& info) {
+            return info.id == dead_id;
+        });
+        if (it != tracker_history.end()) {
+            it->alive = false;
+            it->death_reason = reason;
+        }
+    }
+
     // Сохраняем набор всех ID, которые принадлежат к отслеживаемой династии
     std::unordered_set<uint32_t> tracked_dynasty_ids;
     if (tracker_history.empty()) {
@@ -1419,16 +1441,15 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
         }
     }
 
-    // Помечаем всех текущих как временно «мертвых»
+    // Помечаем всех текущих как временно «мертвых» (чтобы при отсутствии на карте списать их)
     for (auto& info : tracker_history) {
         info.alive = false;
     }
 
-    // Сканируем сетку, чтобы обновить живых, зафиксировать причину смерти и добавить потомков (рекурсивно!)
+    // Сканируем сетку, чтобы обновить живых и добавить потомков (рекурсивно!)
     for (int i = 0; i < (int)grid.size(); ++i) {
         const Cell& cell = grid[i];
         
-        // У особи совпадает ID с кем-то из династии (живая или свежеумершая)
         uint32_t aid = cell.animal.id;
         
         // Поиск в существующей истории
@@ -1495,15 +1516,6 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                         tracked_dynasty_ids.insert(aid); // добавляем в список династии для дальнейшего рекурсивного отслеживания!
                     }
                 }
-            }
-        } else {
-            // Мертвая ячейка со следом смерти из нашей династии!
-            if (it != tracker_history.end() && it->alive) {
-                // Если мы поймали момент смерти (ранее был жив, сейчас мертв):
-                it->alive = false;
-                it->death_reason = cell.animal.death_reason;
-                it->last_x = i % width;
-                it->last_y = i / width;
             }
         }
     }

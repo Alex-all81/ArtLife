@@ -5,6 +5,8 @@
 #include <string>
 #include <random>
 #include <map>
+#include <mutex>
+#include <utility>
 
 // Структура для хранения статистики популяции (для GUI)
 struct GeneStats {
@@ -27,6 +29,11 @@ public:
     
     std::atomic<uint64_t> cumulative_animal_count{0};
     std::atomic<uint32_t> next_animal_id{1};
+    
+    // --- Буфер гарантированной доставки смертей для GUI ---
+    std::mutex death_mutex;
+    std::vector<std::pair<uint32_t, DeathReason>> recently_deceased;
+    void recordDeath(uint32_t id, DeathReason reason);
     
     // --- Конфигурация мира ---
     WorldConfig config;

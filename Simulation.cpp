@@ -510,6 +510,8 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
         
+        ctx.sim.recordDeath(prey.id, DeathReason::COMBAT);
+        
         addCarrion(ctx, nIdx, prey.energy * 0.2f);
         if (ctx.animalKilled) {
             ctx.animalKilled[nIdx].store(true, std::memory_order_relaxed);
@@ -523,6 +525,8 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[deathIdx].animal.alive = false;
         ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+        
+        ctx.sim.recordDeath(ctx.animal.id, DeathReason::COMBAT);
         
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, ctx.animal.energy * 0.2f);
     } else if (prey_dead && att_dead) {
@@ -540,6 +544,9 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         ctx.nextGrid[nIdx].animal.alive = false;
         ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
         ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+        
+        ctx.sim.recordDeath(ctx.animal.id, DeathReason::COMBAT);
+        ctx.sim.recordDeath(prey.id, DeathReason::COMBAT);
         
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, 0.0f);
         addCarrionAndFertility(ctx, nIdx, prey.energy * 0.8f, 0.0f);
@@ -599,6 +606,8 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
             ctx.nextGrid[deathIdx].animal.alive = false;
             ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
             ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+            
+            ctx.sim.recordDeath(ctx.animal.id, DeathReason::STARVATION);
 
             float biomass_energy = ctx.animal.actual_size * 0.5f;
             addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
@@ -643,6 +652,8 @@ void processAnimalLifecycle(BehaviorContext& ctx) {
         ctx.nextGrid[idx].animal = ctx.animal;
         ctx.nextGrid[idx].animal.alive = false;
         ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+        
+        ctx.sim.recordDeath(ctx.animal.id, ctx.animal.death_reason);
         
         handleDeath(ctx, maxEnergy);
         return;
@@ -1180,4 +1191,9 @@ void Simulation::removePlants(int count) {
             (*currentGrid)[idx].plant_energy = std::max(0.0f, (*currentGrid)[idx].plant_energy - E_avg);
         }
     }
+}
+
+void Simulation::recordDeath(uint32_t id, DeathReason reason) {
+    std::lock_guard<std::mutex> lock(death_mutex);
+    recently_deceased.push_back({id, reason});
 }
