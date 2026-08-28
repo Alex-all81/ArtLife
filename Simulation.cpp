@@ -679,9 +679,12 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     Genes new_genes = cCell.plant_genes;
     float pMaxEnergyPerPlant = new_genes.size * 10.0f;
 
-    // 1. Рост растений
-    float plant_shadow = std::min(0.95f, (new_count * new_genes.size) / 300.0f);
-    float growth = sunlight_base * (1.0f + cCell.fertility * 0.05f) * new_genes.power * (1.0f - plant_shadow) * new_count;
+    // 1. Рост растений (Нелинейное солнце и закон экспоненциального затенения Бугера)
+    float sum_plant_size = new_count * new_genes.size;
+    float light_fraction = std::exp(-sum_plant_size * 0.015f); // Закон Бугера — Ламберта — Бера
+    float sun_eff = sunlight_base * sunlight_base;            // Квадратичная эффективность солнца
+    
+    float growth = sun_eff * (1.0f + cCell.fertility * 0.05f) * new_genes.power * light_fraction * new_count;
     float metabolic_loss = new_count * new_genes.size * 0.08f;
     
     float new_energy = cCell.plant_energy + growth - metabolic_loss;
@@ -791,7 +794,7 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
 
     float sum_plant_size = cCell.plant_count * cCell.plant_genes.size;
     float veg_shadow = std::min(0.90f, sum_plant_size / 100.0f);
-    float plant_shadow = std::min(0.95f, sum_plant_size / 300.0f);
+    float plant_shadow = 1.0f - std::exp(-sum_plant_size * 0.015f);
 
     bool animal_active = cCell.animal.alive;
     if (animal_active && animalKilled && animalKilled[idx].load(std::memory_order_relaxed)) {
