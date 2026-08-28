@@ -91,16 +91,25 @@ void handleDeath(BehaviorContext& ctx, float maxEnergy) {
 // ==========================================
 
 float getHerbivoreEfficiency(const Animal& a) {
+    if (!a.isMature()) {
+        // Детская диета: все малыши могут переваривать траву с эффективностью не менее 50%
+        return std::max(0.5f, 0.8f - 0.6f * a.genes.dietBias);
+    }
     return 0.8f - 0.6f * a.genes.dietBias;
 }
 
 float getCarnivoreEfficiency(const Animal& a) {
+    if (!a.isMature()) {
+        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее 50%
+        return std::max(0.5f, 0.2f + 0.6f * a.genes.dietBias);
+    }
     return 0.2f + 0.6f * a.genes.dietBias;
 }
 
 void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     float herbEff = getHerbivoreEfficiency(ctx.animal);
-    if (ctx.animal.genes.dietBias >= 1.0f || cCell.plant_count == 0 || herbEff <= 0.0f) return;
+    bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias < 1.0f);
+    if (!can_eat || cCell.plant_count == 0 || herbEff <= 0.0f) return;
     
     float E_avg = cCell.plant_energy / cCell.plant_count;
     ctx.animal.energy += E_avg * herbEff;
@@ -112,7 +121,8 @@ void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
 
 void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     float carnEff = getCarnivoreEfficiency(ctx.animal);
-    if (ctx.animal.genes.dietBias <= 0.0f || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
+    bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias > 0.0f);
+    if (!can_eat || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
     
     float maxEnergy = ctx.animal.actual_size * 10.0f;
     float maxEatAmount = (maxEnergy - ctx.animal.energy) / carnEff;
@@ -333,7 +343,7 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 void deductMoveEnergy(Animal& a, float speed) {
     // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
     float base_step_cost = 0.5f;
-    float quadratic_drag = speed * speed * a.genes.size * 2.5f;
+    float quadratic_drag = speed * speed * a.actual_size * 2.5f;
     float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
     
     a.energy = std::max(0.0f, a.energy - total_cost);
