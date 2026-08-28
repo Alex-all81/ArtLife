@@ -93,16 +93,16 @@ void handleDeath(BehaviorContext& ctx, float maxEnergy) {
 
 float getHerbivoreEfficiency(const Animal& a, const Simulation& sim) {
     if (!a.isMature()) {
-        // Детская диета: все малыши могут переваривать траву с эффективностью не менее const_child_eff_boost
-        return std::max(sim.const_child_eff_boost, 0.8f - 0.6f * a.genes.dietBias);
+        // Детская диета: все малыши могут переваривать траву с эффективностью не менее child_eff_boost
+        return std::max(sim.config.child_eff_boost, 0.8f - 0.6f * a.genes.dietBias);
     }
     return 0.8f - 0.6f * a.genes.dietBias;
 }
 
 float getCarnivoreEfficiency(const Animal& a, const Simulation& sim) {
     if (!a.isMature()) {
-        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее const_child_eff_boost
-        return std::max(sim.const_child_eff_boost, 0.2f + 0.6f * a.genes.dietBias);
+        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее child_eff_boost
+        return std::max(sim.config.child_eff_boost, 0.2f + 0.6f * a.genes.dietBias);
     }
     return 0.2f + 0.6f * a.genes.dietBias;
 }
@@ -151,14 +151,14 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
 }
 
 void shareEnergyAltruistically(BehaviorContext& ctx) {
-    if (ctx.animal.genes.altruism <= ctx.sim.const_altruism_threshold || ctx.animal.genes.socialBias <= 0.0f) return;
+    if (ctx.animal.genes.altruism <= ctx.sim.config.altruism_threshold || ctx.animal.genes.socialBias <= 0.0f) return;
     
     float maxEnergy = ctx.animal.actual_size * 10.0f;
     // Делимся только если у самого взрослого есть избыток сытости
-    if (ctx.animal.energy < maxEnergy * ctx.sim.const_altruism_parent_threshold) return;
+    if (ctx.animal.energy < maxEnergy * ctx.sim.config.altruism_parent_threshold) return;
     
-    float pool = ctx.animal.energy - (maxEnergy * ctx.sim.const_altruism_parent_reserve); // резервируем себе часть сытости
-    float share_amount = pool * ctx.animal.genes.altruism * ctx.sim.const_altruism_transfer_mult; // отдаем порцию сытости
+    float pool = ctx.animal.energy - (maxEnergy * ctx.sim.config.altruism_parent_reserve); // резервируем себе часть сытости
+    float share_amount = pool * ctx.animal.genes.altruism * ctx.sim.config.altruism_transfer_mult; // отдаем порцию сытости
     
     if (share_amount <= 0.1f) return;
     
@@ -178,7 +178,7 @@ void shareEnergyAltruistically(BehaviorContext& ctx) {
                 if (nCell.animal.species_signature == ctx.animal.species_signature) {
                     float ally_max = nCell.animal.actual_size * 10.0f;
                     float ratio = nCell.animal.energy / ally_max;
-                    if (ratio < lowest_energy_ratio && ratio < ctx.sim.const_altruism_target_threshold) { // помогаем только тем, кто сыт менее порога
+                    if (ratio < lowest_energy_ratio && ratio < ctx.sim.config.altruism_target_threshold) { // помогаем только тем, кто сыт менее порога
                         lowest_energy_ratio = ratio;
                         best_ally_idx = aIdx;
                     }
@@ -265,7 +265,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.orig_idx = -1;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
-    child.maturation_age = static_cast<int>(child.genes.size * ctx.sim.const_maturation_mult) + ctx.sim.const_maturation_add;
+    child.maturation_age = static_cast<int>(child.genes.size * ctx.sim.config.maturation_mult) + ctx.sim.config.maturation_add;
     child.actual_size = child.genes.size * 0.2f;
     child.species_signature = calculateSpeciesSignature(child.genes);
     
@@ -276,8 +276,8 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     if (ctx.animal.energy <= repro_cost + 1.0f) return;
     ctx.animal.energy -= repro_cost;
     
-    float rand_bonus = getRandFloat(ctx.rng) * (ctx.base_max_age * 0.5f);
-    child.max_age = static_cast<int>(ctx.base_max_age) + static_cast<int>(child.genes.size * child.genes.size * ctx.sim.const_lifespan_mult) + static_cast<int>(rand_bonus);
+    float rand_bonus = getRandFloat(ctx.rng) * (ctx.sim.config.base_max_age * 0.5f);
+    child.max_age = ctx.sim.config.base_max_age + static_cast<int>(child.genes.size * child.genes.size * ctx.sim.config.lifespan_mult) + static_cast<int>(rand_bonus);
     
     spawnChild(ctx, child);
 }
@@ -414,7 +414,7 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 void deductMoveEnergy(Animal& a, float speed, const Simulation& sim) {
     // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
     float base_step_cost = 0.5f;
-    float quadratic_drag = speed * speed * a.actual_size * sim.const_drag_mult;
+    float quadratic_drag = speed * speed * a.actual_size * sim.config.drag_mult;
     float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
     
     a.energy = std::max(0.0f, a.energy - total_cost);
@@ -452,7 +452,7 @@ float getCooperationBoost(const Animal& a, int x, int y, int width, int height, 
             if (nCell.animal.alive && nCell.animal.id != a.id && nCell.animal.id != skip_id) {
                 if (nCell.animal.species_signature == a.species_signature && nCell.animal.genes.socialBias > 0.0f) {
                     float ally_power = nCell.animal.genes.power * nCell.animal.actual_size;
-                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * sim.const_coop_mult;
+                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * sim.config.coop_mult;
                     boost += ally_power * synergy;
                 }
             }
@@ -623,43 +623,10 @@ void mutatePlantGenes(Genes& childGenes, std::mt19937& rng, float mutation_step,
 } // namespace
 
 Simulation::Simulation(const std::string& configFile) {
-    std::ifstream f(configFile);
-    nlohmann::json config;
-    if (f.is_open()) {
-        config = nlohmann::json::parse(f);
-    }
+    config.loadFromFile(configFile);
 
-    width = config.value("grid_width", 256);
-    height = config.value("grid_height", 256);
-    sunlight_base = config.value("sunlight_base", 1.5f);
-    min_sunlight = config.value("min_sunlight", 0.5f);
-    max_sunlight = config.value("max_sunlight", 2.5f);
-    seasons_enabled = config.value("seasons_enabled", false);
-    seasons_period = config.value("seasons_period", 1000);
-    fertility_decay = config.value("fertility_decay", 0.001f);
-    mutation_step = config.value("mutation_step", 0.1f);
-    replace_factor = config.value("replace_factor", 0.1f);
-    initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
-    maxAge = config.value("base_max_age", 250);
-
-    const_maturation_mult = config.value("maturation_mult", 12.0f);
-    const_maturation_add = config.value("maturation_add", 10.0f);
-    const_lifespan_mult = config.value("lifespan_mult", 5.0f);
-    const_coop_mult = config.value("coop_mult", 0.3f);
-    const_altruism_threshold = config.value("altruism_threshold", 0.1f);
-    const_altruism_parent_threshold = config.value("altruism_parent_threshold", 0.6f);
-    const_altruism_parent_reserve = config.value("altruism_parent_reserve", 0.5f);
-    const_altruism_transfer_mult = config.value("altruism_transfer_mult", 0.3f);
-    const_altruism_target_threshold = config.value("altruism_target_threshold", 0.5f);
-    const_child_eff_boost = config.value("child_eff_boost", 0.5f);
-    const_drag_mult = config.value("drag_mult", 2.5f);
-
-    record_interval = config.value("record_interval", 500);
-    records_dir = config.value("records_dir", "records");
-    saves_dir = config.value("saves_dir", "saves");
-
-    int numAnimals = config.value("initial_animals", 1000);
-    int numPlants = config.value("initial_plants", 5000);
+    width = config.grid_width;
+    height = config.grid_height;
 
     gridA.resize(width * height);
     gridB.resize(width * height);
@@ -680,20 +647,23 @@ Simulation::Simulation(const std::string& configFile) {
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
     session_id = ss.str();
 
-    fs::create_directories(records_dir + "/" + session_id);
+    fs::create_directories(config.records_dir + "/" + session_id);
+    
+    // --- Сохраняем копию config.json в папку сессии! ---
+    config.saveToFile(config.records_dir + "/" + session_id + "/config.json");
 
-    addPlants(numPlants);
-    addAnimals(numAnimals);
+    addPlants(config.initial_plants);
+    addAnimals(config.initial_animals);
 }
 
 Simulation::~Simulation() {
-    std::string save_path = saves_dir + "/save_" + session_id + "_tick" + std::to_string(tick) + ".bin";
+    std::string save_path = config.saves_dir + "/save_" + session_id + "_tick" + std::to_string(tick) + ".bin";
     saveSnapshot(save_path);
 }
 
 void Simulation::ensureDirectoriesExist() {
-    fs::create_directories(records_dir);
-    fs::create_directories(saves_dir);
+    fs::create_directories(config.records_dir);
+    fs::create_directories(config.saves_dir);
 }
 
 void Simulation::addAnimals(int count) {
@@ -705,7 +675,7 @@ void Simulation::addAnimals(int count) {
             a.alive = true;
             a.id = rng();
             float rand_val = (float)(rng() % 100) / 100.0f;
-            if (rand_val < initial_herbivore_ratio) {
+            if (rand_val < config.initial_herbivore_ratio) {
                 a.genes.dietBias = (float)(rng() % 30) / 100.0f;
             }
             else {
@@ -714,13 +684,13 @@ void Simulation::addAnimals(int count) {
             a.genes.socialBias = (float)(rng() % 200) / 100.0f - 1.0f;
             a.genes.altruism = (float)(rng() % 100) / 100.0f;
             
-            a.maturation_age = static_cast<int>(a.genes.size * const_maturation_mult) + const_maturation_add;
+            a.maturation_age = static_cast<int>(a.genes.size * config.maturation_mult) + config.maturation_add;
             a.age = a.maturation_age;
             a.actual_size = a.genes.size;
             a.energy = a.actual_size * 10.0f * 0.5f;
             
-            float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (maxAge * 0.5f);
-            a.max_age = maxAge + static_cast<int>(a.genes.size * a.genes.size * const_lifespan_mult) + static_cast<int>(rand_bonus);
+            float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (config.base_max_age * 0.5f);
+            a.max_age = config.base_max_age + static_cast<int>(a.genes.size * a.genes.size * config.lifespan_mult) + static_cast<int>(rand_bonus);
             
             a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
@@ -749,11 +719,11 @@ void Simulation::addPlants(int count) {
 }
 
 void Simulation::update() {
-    if (seasons_enabled && seasons_period > 0) {
-        float range = max_sunlight - min_sunlight;
-        float mid = min_sunlight + range * 0.5f;
-        float angle = 2.0f * 3.14159265f * (float)tick / (float)seasons_period;
-        sunlight_base = mid + (range * 0.5f) * std::sin(angle);
+    if (config.seasons_enabled && config.seasons_period > 0) {
+        float range = config.max_sunlight - config.min_sunlight;
+        float mid = config.min_sunlight + range * 0.5f;
+        float angle = 2.0f * 3.14159265f * (float)tick / (float)config.seasons_period;
+        config.sunlight_base = mid + (range * 0.5f) * std::sin(angle);
     }
 
     std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
@@ -784,7 +754,7 @@ void Simulation::update() {
                 (*nextGrid)[idx].plant_count = 0;
                 (*nextGrid)[idx].plant_energy = 0.0f;
                 (*nextGrid)[idx].animal.alive = false;
-                (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
+                (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - config.fertility_decay);
                 (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f;
                 (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f;
                 (*nextGrid)[idx].lock.clear();
@@ -825,8 +795,8 @@ void Simulation::update() {
     std::swap(currentGrid, nextGrid);
     tick++;
 
-    if (record_interval > 0 && tick % record_interval == 0) {
-        std::string frame_path = records_dir + "/" + session_id + "/frame_" + std::to_string(tick) + ".bin";
+    if (config.record_interval > 0 && tick % config.record_interval == 0) {
+        std::string frame_path = config.records_dir + "/" + session_id + "/frame_" + std::to_string(tick) + ".bin";
         saveSnapshot(frame_path);
     }
 }
@@ -842,7 +812,7 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     // 1. Рост растений (Нелинейное солнце и закон экспоненциального затенения Бугера)
     float sum_plant_size = new_count * new_genes.size;
     float light_fraction = std::exp(-sum_plant_size * 0.015f); // Закон Бугера — Ламберта — Бера
-    float sun_eff = sunlight_base * sunlight_base;            // Квадратичная эффективность солнца
+    float sun_eff = config.sunlight_base * config.sunlight_base;            // Квадратичная эффективность солнца
     
     float growth = sun_eff * (1.0f + cCell.fertility * 0.05f) * new_genes.power * light_fraction * new_count;
     float metabolic_loss = new_count * new_genes.size * 0.08f;
@@ -870,13 +840,13 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
         if ((*nextGrid)[nIdx].plant_count < 255) {
             if ((*nextGrid)[nIdx].plant_count == 0) {
                 Genes child_genes = new_genes;
-                mutatePlantGenes(child_genes, rng, mutation_step, replace_factor);
+                mutatePlantGenes(child_genes, rng, config.mutation_step, config.replace_factor);
                 (*nextGrid)[nIdx].plant_genes = child_genes;
                 (*nextGrid)[nIdx].plant_count = 1;
                 (*nextGrid)[nIdx].plant_energy = seed_cost;
             } else {
                 Genes child_genes = new_genes;
-                mutatePlantGenes(child_genes, rng, mutation_step, replace_factor);
+                mutatePlantGenes(child_genes, rng, config.mutation_step, config.replace_factor);
                 
                 int oldCount = (*nextGrid)[nIdx].plant_count;
                 for (int i = 0; i < static_cast<int>(GeneId::Count); ++i) {
@@ -966,8 +936,8 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
             *this,
             cCell.animal, x, y, width, height,
             *currentGrid, *nextGrid, rng,
-            sunlight_base, fertility_decay, mutation_step, replace_factor,
-            static_cast<float>(maxAge), veg_shadow, plant_shadow,
+            config.sunlight_base, config.fertility_decay, config.mutation_step, config.replace_factor,
+            static_cast<float>(config.base_max_age), veg_shadow, plant_shadow,
             animalKilled
         };
 
@@ -991,10 +961,6 @@ void Simulation::saveSnapshot(const std::string& filepath) {
     out.write(reinterpret_cast<const char*>(&tick), sizeof(tick));
     out.write(reinterpret_cast<const char*>(&width), sizeof(width));
     out.write(reinterpret_cast<const char*>(&height), sizeof(height));
-    out.write(reinterpret_cast<const char*>(&seasons_enabled), sizeof(seasons_enabled));
-    out.write(reinterpret_cast<const char*>(&seasons_period), sizeof(seasons_period));
-    out.write(reinterpret_cast<const char*>(&min_sunlight), sizeof(min_sunlight));
-    out.write(reinterpret_cast<const char*>(&max_sunlight), sizeof(max_sunlight));
 
     for (const auto& cell : *currentGrid) {
         out.write(reinterpret_cast<const char*>(&cell.animal), sizeof(Animal));
@@ -1004,9 +970,17 @@ void Simulation::saveSnapshot(const std::string& filepath) {
         out.write(reinterpret_cast<const char*>(&cell.fertility), sizeof(float));
         out.write(reinterpret_cast<const char*>(&cell.carrion), sizeof(float));
     }
+    
+    // Пишем сопутствующий json конфиг!
+    config.saveToFile(filepath + ".json");
 }
 
 bool Simulation::loadSnapshot(const std::string& filepath) {
+    // Сначала читаем сопутствующий json конфиг!
+    if (!config.loadFromFile(filepath + ".json")) {
+        return false;
+    }
+
     std::ifstream in(filepath, std::ios::binary);
     if (!in) return false;
 
@@ -1024,10 +998,6 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     in.read(reinterpret_cast<char*>(&r_tick), sizeof(r_tick));
     in.read(reinterpret_cast<char*>(&r_w), sizeof(r_w));
     in.read(reinterpret_cast<char*>(&r_h), sizeof(r_h));
-    in.read(reinterpret_cast<char*>(&seasons_enabled), sizeof(seasons_enabled));
-    in.read(reinterpret_cast<char*>(&seasons_period), sizeof(seasons_period));
-    in.read(reinterpret_cast<char*>(&min_sunlight), sizeof(min_sunlight));
-    in.read(reinterpret_cast<char*>(&max_sunlight), sizeof(max_sunlight));
 
     if (r_w != width || r_h != height) return false;
 
@@ -1046,7 +1016,7 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     std::stringstream ss;
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
     session_id = ss.str() + "_continued";
-    fs::create_directories(records_dir + "/" + session_id);
+    fs::create_directories(config.records_dir + "/" + session_id);
 
     return true;
 }
@@ -1090,35 +1060,13 @@ std::map<std::string, GeneStats> Simulation::getGeneStatistics() const {
 }
 
 void Simulation::restart(const std::string& configFile) {
-    std::ifstream f(configFile);
-    nlohmann::json config;
-    if (f.is_open()) config = nlohmann::json::parse(f);
+    config.loadFromFile(configFile);
 
-    sunlight_base = config.value("sunlight_base", 1.5f);
-    min_sunlight = config.value("min_sunlight", 0.5f);
-    max_sunlight = config.value("max_sunlight", 2.5f);
-    seasons_enabled = config.value("seasons_enabled", false);
-    seasons_period = config.value("seasons_period", 1000);
-    fertility_decay = config.value("fertility_decay", 0.001f);
-    mutation_step = config.value("mutation_step", 0.1f);
-    replace_factor = config.value("replace_factor", 0.1f);
-    initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
-    maxAge = config.value("base_max_age", 250);
+    width = config.grid_width;
+    height = config.grid_height;
 
-    const_maturation_mult = config.value("maturation_mult", 12.0f);
-    const_maturation_add = config.value("maturation_add", 10.0f);
-    const_lifespan_mult = config.value("lifespan_mult", 5.0f);
-    const_coop_mult = config.value("coop_mult", 0.3f);
-    const_altruism_threshold = config.value("altruism_threshold", 0.1f);
-    const_altruism_parent_threshold = config.value("altruism_parent_threshold", 0.6f);
-    const_altruism_parent_reserve = config.value("altruism_parent_reserve", 0.5f);
-    const_altruism_transfer_mult = config.value("altruism_transfer_mult", 0.3f);
-    const_altruism_target_threshold = config.value("altruism_target_threshold", 0.5f);
-    const_child_eff_boost = config.value("child_eff_boost", 0.5f);
-    const_drag_mult = config.value("drag_mult", 2.5f);
-
-    int numAnimals = config.value("initial_animals", 1000);
-    int numPlants = config.value("initial_plants", 5000);
+    int numAnimals = config.initial_animals;
+    int numPlants = config.initial_plants;
 
     tick = 0;
     std::fill(currentGrid->begin(), currentGrid->end(), Cell());
@@ -1128,8 +1076,12 @@ void Simulation::restart(const std::string& configFile) {
     auto in_time_t = std::chrono::system_clock::to_time_t(now);
     std::stringstream ss;
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
-    session_id = ss.str() + "_restarted";
-    std::filesystem::create_directories(records_dir + "/" + session_id);
+    session_id = ss.str();
+
+    fs::create_directories(config.records_dir + "/" + session_id);
+    
+    // --- Сохраняем копию config.json в папку сессии! ---
+    config.saveToFile(config.records_dir + "/" + session_id + "/config.json");
 
     addPlants(numPlants);
     addAnimals(numAnimals);

@@ -31,10 +31,10 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     pixelBuffer.resize(sim.getWidth() * sim.getHeight());
 
-    ui_sunlight = sim.sunlight_base;
-    ui_fertility = sim.fertility_decay;
-    ui_mutation = sim.mutation_step;
-    ui_replace = sim.replace_factor;
+    ui_sunlight = sim.config.sunlight_base;
+    ui_fertility = sim.config.fertility_decay;
+    ui_mutation = sim.config.mutation_step;
+    ui_replace = sim.config.replace_factor;
 
     snapGrid = simulation.getGrid();
     initViewHandlers();
@@ -184,9 +184,9 @@ void GUI::initViewHandlers() {
 
     // 6. VIEW_HEATMAP_AGE
     addHeatmap("Heatmap: Age", "0%", "100%", 100.0f,
-        [](const Cell& cell, const Simulation& sim) {
+        [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
-            return cell.animal.age / (sim.maxAge + cell.animal.genes.size * 20.0f);
+            return (float)cell.animal.age / (float)cell.animal.max_age;
         },
         [](float val) { ImGui::Text("Value: %.1f %%", val * 100.0f); }
     );
@@ -684,10 +684,10 @@ void GUI::renderFileMenu() {
             actionQueue.push([this]() {
                 simulation.restart("config.json");
                 // Обновляем UI-переменные из потока ядра
-                ui_sunlight = simulation.sunlight_base;
-                ui_fertility = simulation.fertility_decay;
-                ui_mutation = simulation.mutation_step;
-                ui_replace = simulation.replace_factor;
+                ui_sunlight = simulation.config.sunlight_base;
+                ui_fertility = simulation.config.fertility_decay;
+                ui_mutation = simulation.config.mutation_step;
+                ui_replace = simulation.config.replace_factor;
             });
         }
         historyTicks.clear();
@@ -712,10 +712,10 @@ void GUI::renderFileMenu() {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, path]() {
                 if (simulation.loadSnapshot(path)) {
-                    ui_sunlight = simulation.sunlight_base;
-                    ui_fertility = simulation.fertility_decay;
-                    ui_mutation = simulation.mutation_step;
-                    ui_replace = simulation.replace_factor;
+                    ui_sunlight = simulation.config.sunlight_base;
+                    ui_fertility = simulation.config.fertility_decay;
+                    ui_mutation = simulation.config.mutation_step;
+                    ui_replace = simulation.config.replace_factor;
                 }
             });
         }
@@ -1040,13 +1040,13 @@ void GUI::renderImGui() {
     ImGui::Separator();
     ImGui::Text("Environment Settings:");
     
-    bool ui_seasons_enabled = simulation.seasons_enabled;
-    int ui_seasons_period = simulation.seasons_period;
+    bool ui_seasons_enabled = simulation.config.seasons_enabled;
+    int ui_seasons_period = simulation.config.seasons_period;
     
     if (ImGui::Checkbox("Enable Seasons", &ui_seasons_enabled)) {
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, ui_seasons_enabled]() {
-            simulation.seasons_enabled = ui_seasons_enabled;
+            simulation.config.seasons_enabled = ui_seasons_enabled;
         });
     }
     ImGui::SameLine();
@@ -1054,20 +1054,20 @@ void GUI::renderImGui() {
     if (ImGui::InputInt("Period##seasons", &ui_seasons_period)) {
         int val = std::max(10, ui_seasons_period);
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.seasons_period = val; });
+        actionQueue.push([this, val]() { simulation.config.seasons_period = val; });
     }
     ImGui::PopItemWidth();
 
-    if (simulation.seasons_enabled) {
-        float ui_min_sun = simulation.min_sunlight;
-        float ui_max_sun = simulation.max_sunlight;
-        float ui_curr_sun = simulation.sunlight_base;
+    if (simulation.config.seasons_enabled) {
+        float ui_min_sun = simulation.config.min_sunlight;
+        float ui_max_sun = simulation.config.max_sunlight;
+        float ui_curr_sun = simulation.config.sunlight_base;
         
         if (SliderThreeHandles("Sunlight", &ui_min_sun, &ui_max_sun, ui_curr_sun, 0.1f, 5.0f)) {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, ui_min_sun, ui_max_sun]() {
-                simulation.min_sunlight = ui_min_sun;
-                simulation.max_sunlight = ui_max_sun;
+                simulation.config.min_sunlight = ui_min_sun;
+                simulation.config.max_sunlight = ui_max_sun;
             });
         }
     } else {
@@ -1075,7 +1075,7 @@ void GUI::renderImGui() {
             float val = ui_sunlight;
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, val]() { 
-                simulation.sunlight_base = val; 
+                simulation.config.sunlight_base = val; 
             });
         }
     }
@@ -1083,7 +1083,7 @@ void GUI::renderImGui() {
     if (ImGui::SliderFloat("Fertility Decay", &ui_fertility, 0.0001f, 0.01f, "%.4f")) {
         float val = ui_fertility;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.fertility_decay = val; });
+        actionQueue.push([this, val]() { simulation.config.fertility_decay = val; });
     }
     
     ImGui::Separator();
@@ -1092,12 +1092,12 @@ void GUI::renderImGui() {
     if (ImGui::SliderFloat("Mutation Speed (Step)", &ui_mutation, 0.01f, 1.0f, "%.2f")) {
         float val = ui_mutation;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.mutation_step = val; });
+        actionQueue.push([this, val]() { simulation.config.mutation_step = val; });
     }
     if (ImGui::SliderFloat("Random Replace Factor", &ui_replace, 0.0f, 1.0f, "%.2f")) {
         float val = ui_replace;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.replace_factor = val; });
+        actionQueue.push([this, val]() { simulation.config.replace_factor = val; });
     }
     ImGui::End();
 

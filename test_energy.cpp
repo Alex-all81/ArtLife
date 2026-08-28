@@ -69,7 +69,7 @@ void testPlantStarvationInDarkness() {
     Simulation sim("config.json");
     
     sim.removeAnimals(100000); // Убираем всех животных
-    sim.sunlight_base = 0.0f;  // Полная темнота!
+    sim.config.sunlight_base = 0.0f;  // Полная темнота!
     
     float prev_plant_energy = 0.0f;
     int initial_plant_cells = 0;
@@ -121,7 +121,7 @@ void testEcosystemCollapseInDarkness() {
     std::cout << "\n[Test 3] Running: Ecosystem Collapse in Darkness (Joint Co-existence)..." << std::endl;
     Simulation sim("config.json");
     
-    sim.sunlight_base = 0.0f; // Полная темнота!
+    sim.config.sunlight_base = 0.0f; // Полная темнота!
     
     float prev_total_energy = 0.0f;
     int initial_animals = 0;
