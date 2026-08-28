@@ -260,7 +260,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     if (ctx.animal.energy < maxEnergy * ctx.animal.genes.threshold) return;
     
     Animal child = ctx.animal;
-    child.id = ctx.rng();
+    child.id = ctx.sim.next_animal_id.fetch_add(1, std::memory_order_relaxed);
     child.age = 0;
     child.orig_idx = -1;
     child.parent_id = ctx.animal.id;
@@ -722,7 +722,7 @@ void Simulation::addAnimals(int count) {
         if (!(*currentGrid)[idx].animal.alive) {
             Animal a;
             a.alive = true;
-            a.id = rng();
+            a.id = next_animal_id.fetch_add(1, std::memory_order_relaxed);
             float rand_val = (float)(rng() % 100) / 100.0f;
             if (rand_val < config.initial_herbivore_ratio) {
                 a.genes.dietBias = (float)(rng() % 30) / 100.0f;
@@ -998,7 +998,7 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
 }
 
 const uint32_t SNAPSHOT_MAGIC = 0x414C4946; // "ALIF" (Art Life)
-const uint32_t SNAPSHOT_VERSION = 2; // версия формата с онтогенезом и макс возрастом
+const uint32_t SNAPSHOT_VERSION = 3; // версия формата с онтогенезом, макс возрастом и сквозным ID
 
 void Simulation::saveSnapshot(const std::string& filepath) {
     std::ofstream out(filepath, std::ios::binary);
@@ -1011,6 +1011,9 @@ void Simulation::saveSnapshot(const std::string& filepath) {
     out.write(reinterpret_cast<const char*>(&tick), sizeof(tick));
     out.write(reinterpret_cast<const char*>(&width), sizeof(width));
     out.write(reinterpret_cast<const char*>(&height), sizeof(height));
+    
+    uint32_t next_id_val = next_animal_id.load();
+    out.write(reinterpret_cast<const char*>(&next_id_val), sizeof(next_id_val));
 
     for (const auto& cell : *currentGrid) {
         out.write(reinterpret_cast<const char*>(&cell.animal), sizeof(Animal));
@@ -1048,6 +1051,10 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     in.read(reinterpret_cast<char*>(&r_tick), sizeof(r_tick));
     in.read(reinterpret_cast<char*>(&r_w), sizeof(r_w));
     in.read(reinterpret_cast<char*>(&r_h), sizeof(r_h));
+    
+    uint32_t next_id_val = 1;
+    in.read(reinterpret_cast<char*>(&next_id_val), sizeof(next_id_val));
+    next_animal_id.store(next_id_val);
 
     if (r_w != width || r_h != height) {
         width = r_w;

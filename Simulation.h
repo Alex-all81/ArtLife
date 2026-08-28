@@ -26,6 +26,7 @@ public:
     int getTick() const { return tick; }
     
     std::atomic<uint64_t> cumulative_animal_count{0};
+    std::atomic<uint32_t> next_animal_id{1};
     
     // --- Конфигурация мира ---
     WorldConfig config;

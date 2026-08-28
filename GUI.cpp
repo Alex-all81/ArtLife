@@ -1237,7 +1237,38 @@ void GUI::renderImGui() {
         if (tracked_animal_id == 0 || tracker_history.empty()) {
             ImGui::Text("No animal is currently tracked.");
         } else {
-            ImGui::Text("Tracking Dynasty of Patriarch ID: %u (Recursive descendants listed below)", tracked_animal_id);
+            ImGui::Text("Tracking Dynasty of Patriarch ID: %u (Recursive descendants)", tracked_animal_id);
+            ImGui::SameLine();
+            if (ImGui::Button("Copy Table (TSV)")) {
+                std::stringstream ss;
+                ss << "ID\tParent ID\tBorn (Tick)\tAge\tMax Age\tEnergy\tSize (Gen)\tSize (Act)\tSpeed\tPower\tSight\tSmell\tSocial\tAltruism\tCoords\tStatus\n";
+                for (const auto& info : tracker_history) {
+                    ss << info.id << "\t"
+                       << info.parent_id << "\t"
+                       << info.birth_tick << "\t"
+                       << info.age << "\t"
+                       << info.max_age << "\t"
+                       << info.energy << "\t"
+                       << info.genes.size << "\t"
+                       << info.actual_size << "\t"
+                       << info.genes.speed << "\t"
+                       << info.genes.power << "\t"
+                       << info.genes.sight << "\t"
+                       << info.genes.smell << "\t"
+                       << info.genes.socialBias << "\t"
+                       << info.genes.altruism << "\t"
+                       << "[" << info.last_x << ", " << info.last_y << "]\t";
+                    if (info.alive) {
+                        ss << "Alive\n";
+                    } else {
+                        if (info.death_reason == DeathReason::STARVATION) ss << "Exhaustion\n";
+                        else if (info.death_reason == DeathReason::COMBAT) ss << "Killed\n";
+                        else if (info.death_reason == DeathReason::OLD_AGE) ss << "Old Age\n";
+                        else ss << "Dead\n";
+                    }
+                }
+                ImGui::SetClipboardText(ss.str().c_str());
+            }
             ImGui::Separator();
             
             // Задаем высоту таблицы 300px и разрешаем прокрутку по горизонтали и вертикали, чтобы контент не сжимался
