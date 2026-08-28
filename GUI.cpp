@@ -854,6 +854,10 @@ void GUI::renderImGui() {
     currentTick = guiTick;
     const auto& grid = guiGrid;
 
+    if (pixelBuffer.size() != grid.size()) {
+        pixelBuffer.resize(grid.size());
+    }
+
     for (size_t i = 0; i < grid.size(); ++i) {
             bool hasAnimal = grid[i].animal.alive;
             bool hasPlant = grid[i].plant_count > 0;

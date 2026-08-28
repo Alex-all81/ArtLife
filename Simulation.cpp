@@ -999,7 +999,14 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     in.read(reinterpret_cast<char*>(&r_w), sizeof(r_w));
     in.read(reinterpret_cast<char*>(&r_h), sizeof(r_h));
 
-    if (r_w != width || r_h != height) return false;
+    if (r_w != width || r_h != height) {
+        width = r_w;
+        height = r_h;
+        gridA.resize(width * height);
+        gridB.resize(width * height);
+        cellIndices.resize(width * height);
+        std::iota(cellIndices.begin(), cellIndices.end(), 0);
+    }
 
     tick = r_tick;
     for (auto& cell : *currentGrid) {
