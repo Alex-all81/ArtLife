@@ -283,6 +283,7 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     
     spawnChild(ctx, child);
     ctx.sim.cumulative_animal_count++;
+    ctx.sim.recordBirth(child);
 }
 
 // ==========================================
@@ -1203,4 +1204,9 @@ void Simulation::removePlants(int count) {
 void Simulation::recordDeath(uint32_t id, DeathReason reason) {
     std::lock_guard<std::mutex> lock(death_mutex);
     recently_deceased.push_back({id, reason});
+}
+
+void Simulation::recordBirth(const Animal& a) {
+    std::lock_guard<std::mutex> lock(birth_mutex);
+    recently_born.push_back(a);
 }

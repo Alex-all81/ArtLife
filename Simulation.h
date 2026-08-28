@@ -35,6 +35,11 @@ public:
     std::vector<std::pair<uint32_t, DeathReason>> recently_deceased;
     void recordDeath(uint32_t id, DeathReason reason);
     
+    // --- Буфер гарантированной доставки рождений для GUI ---
+    std::mutex birth_mutex;
+    std::vector<Animal> recently_born;
+    void recordBirth(const Animal& a);
+    
     // --- Конфигурация мира ---
     WorldConfig config;
     
