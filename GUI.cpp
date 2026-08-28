@@ -1443,6 +1443,9 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
 
     // Помечаем всех текущих как временно «мертвых» (чтобы при отсутствии на карте списать их)
     for (auto& info : tracker_history) {
+        if (info.alive && info.death_reason == DeathReason::ALIVE) {
+            info.death_reason = DeathReason::STARVATION; // дефолтный фолбек для пропущенных смертей
+        }
         info.alive = false;
     }
 
