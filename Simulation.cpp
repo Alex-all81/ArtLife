@@ -49,7 +49,7 @@ struct BehaviorContext {
 
 float getMetabolicRate(const Animal& a) {
     // Закон Клейбера: базовый метаболизм масштабируется сублинейно к размеру (степень 0.75)
-    float base_metabolism = std::pow(a.genes.size, 0.75f) * 0.15f;
+    float base_metabolism = std::pow(a.actual_size, 0.75f) * 0.15f;
     float sensory_cost = (a.genes.sight + a.genes.smell) * 0.2f;
     return base_metabolism + sensory_cost + 0.3f;
 }
@@ -61,13 +61,22 @@ bool isDead(const Animal& a, int maxAge) {
 
 void processMetabolism(BehaviorContext& ctx) {
     ctx.animal.age++;
+    
+    // --- Расчет онтогенеза (актуального размера) ---
+    if (ctx.animal.isMature()) {
+        ctx.animal.actual_size = ctx.animal.genes.size;
+    } else {
+        float progress = (float)ctx.animal.age / (float)ctx.animal.maturation_age;
+        ctx.animal.actual_size = ctx.animal.genes.size * (0.2f + 0.8f * progress);
+    }
+    
     ctx.animal.energy = std::max(0.0f, ctx.animal.energy - getMetabolicRate(ctx.animal));
 }
 
 void handleDeath(BehaviorContext& ctx, float maxEnergy) {
     int idx = ctx.y * ctx.width + ctx.x;
     float remaining_energy = std::max(0.0f, ctx.animal.energy);
-    float biomass_energy = ctx.animal.genes.size * 0.5f;
+    float biomass_energy = ctx.animal.actual_size * 0.5f;
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
     ctx.nextGrid[idx].carrion += remaining_energy * 0.5f + biomass_energy * 0.2f;
     ctx.nextGrid[idx].fertility += remaining_energy * 0.2f + biomass_energy * 0.1f;
@@ -102,7 +111,7 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     float carnEff = getCarnivoreEfficiency(ctx.animal);
     if (ctx.animal.genes.dietBias <= 0.0f || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
     
-    float maxEnergy = ctx.animal.genes.size * 10.0f;
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
     float maxEatAmount = (maxEnergy - ctx.animal.energy) / carnEff;
     float eatAmount = std::min({ carnEff * cCell.carrion, maxEatAmount, cCell.carrion });
     
@@ -166,6 +175,7 @@ void spawnChild(BehaviorContext& ctx, const Animal& child) {
 }
 
 void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
+    if (!ctx.animal.isMature()) return;
     if (ctx.animal.energy < maxEnergy * ctx.animal.genes.threshold) return;
     
     float repro_cost = ctx.animal.energy * 0.4f;
@@ -176,8 +186,10 @@ void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
     child.age = 0;
     child.energy = repro_cost;
     child.orig_idx = -1;
+    child.actual_size = child.genes.size * 0.2f;
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
+    child.maturation_age = static_cast<int>(child.genes.size * 5.0f) + 20;
     child.species_signature = calculateSpeciesSignature(child.genes);
     spawnChild(ctx, child);
 }
@@ -202,8 +214,8 @@ float getHerbivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_
     float score = tCell.plant_energy * (1.0f - ctx.animal.genes.dietBias) * 2.0f;
     
     if (can_see && tCell.animal.alive && tCell.animal.genes.dietBias > 0.4f) {
-        if (tCell.animal.genes.size > ctx.animal.genes.size * 1.1f) {
-            score -= tCell.animal.genes.size * 15.0f * (1.0f - ctx.animal.genes.dietBias);
+        if (tCell.animal.actual_size > ctx.animal.actual_size * 1.1f) {
+            score -= ctx.animal.actual_size * 15.0f * (1.0f - ctx.animal.genes.dietBias);
         }
     }
     return score;
@@ -212,10 +224,10 @@ float getHerbivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_
 float getCarnivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_see) {
     float score = 0.0f;
     if (can_see && tCell.animal.alive && tCell.animal.id != ctx.animal.id) {
-        if (tCell.animal.genes.size < ctx.animal.genes.size * 0.9f || ctx.animal.genes.power > tCell.animal.genes.power * 1.1f) {
+        if (tCell.animal.actual_size < ctx.animal.actual_size * 0.9f || ctx.animal.genes.power > tCell.animal.genes.power * 1.1f) {
             score += tCell.animal.energy * ctx.animal.genes.dietBias * 3.0f;
         } else {
-            score -= tCell.animal.genes.size * 5.0f * ctx.animal.genes.dietBias;
+            score -= ctx.animal.actual_size * 5.0f * ctx.animal.genes.dietBias;
         }
     }
     if (tCell.carrion > 0.0f) {
@@ -344,15 +356,15 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
     float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
     float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
     
-    float dmg_att = ctx.animal.genes.power * ctx.animal.genes.size;
+    float dmg_att = ctx.animal.genes.power * ctx.animal.actual_size;
     float dmg_def = 0.0f;
     
     if (getRandFloat(ctx.rng) < detect_prob && getRandFloat(ctx.rng) > prey.genes.impulsivity) {
-        dmg_def = prey.genes.power * prey.genes.size;
+        dmg_def = prey.genes.power * prey.actual_size;
     }
     
-    bool prey_dead = dmg_att > prey.genes.size * 0.8f;
-    bool att_dead = dmg_def > ctx.animal.genes.size * 0.8f;
+    bool prey_dead = dmg_att > prey.actual_size * 0.8f;
+    bool att_dead = dmg_def > ctx.animal.actual_size * 0.8f;
     moved = true;
     
     if (prey_dead && !att_dead) {
@@ -424,7 +436,7 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
         if (ctx.animal.energy <= 0) {
             attacker_survived = false;
             int deathIdx = curr_y * ctx.width + curr_x;
-            float biomass_energy = ctx.animal.genes.size * 0.5f;
+            float biomass_energy = ctx.animal.actual_size * 0.5f;
             addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
         } else {
             int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
@@ -439,8 +451,8 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
                 ultimate_moved = true;
             }
             
-            if (ctx.animal.energy >= ctx.animal.genes.size * 10.0f) {
-                ctx.animal.energy = ctx.animal.genes.size * 10.0f;
+            if (ctx.animal.energy >= ctx.animal.actual_size * 10.0f) {
+                ctx.animal.energy = ctx.animal.actual_size * 10.0f;
             }
         }
     }
@@ -451,8 +463,9 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
 }
 
 void processAnimalLifecycle(BehaviorContext& ctx) {
-    float maxEnergy = ctx.animal.genes.size * 10.0f;
     processMetabolism(ctx);
+    
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
 
     if (isDead(ctx.animal, static_cast<int>(ctx.base_max_age))) {
         handleDeath(ctx, maxEnergy);
@@ -552,7 +565,6 @@ void Simulation::addAnimals(int count) {
             Animal a;
             a.alive = true;
             a.id = rng();
-            a.energy = a.genes.size * 10.0f * 0.5f;
             float rand_val = (float)(rng() % 100) / 100.0f;
             if (rand_val < initial_herbivore_ratio) {
                 a.genes.dietBias = (float)(rng() % 30) / 100.0f;
@@ -562,6 +574,12 @@ void Simulation::addAnimals(int count) {
             }
             a.genes.socialBias = (float)(rng() % 200) / 100.0f - 1.0f;
             a.genes.altruism = (float)(rng() % 100) / 100.0f;
+            
+            a.maturation_age = static_cast<int>(a.genes.size * 12.0f) + 10;
+            a.age = a.maturation_age;
+            a.actual_size = a.genes.size;
+            a.energy = a.actual_size * 10.0f * 0.5f;
+            
             a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
         }
