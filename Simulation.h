@@ -25,6 +25,8 @@ public:
     int getHeight() const { return height; }
     int getTick() const { return tick; }
     
+    std::atomic<uint64_t> cumulative_animal_count{0};
+    
     // --- Конфигурация мира ---
     WorldConfig config;
     

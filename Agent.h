@@ -97,6 +97,13 @@ struct Genes {
     }
 };
 
+enum class DeathReason : uint8_t {
+    ALIVE = 0,
+    STARVATION,
+    COMBAT,
+    OLD_AGE
+};
+
 struct Animal {
     uint32_t id = 0;
     Genes genes;
@@ -110,6 +117,7 @@ struct Animal {
     int max_age = 250;
     uint32_t parent_id = 0;
     int birth_tick = 0;
+    DeathReason death_reason = DeathReason::ALIVE;
 
     bool isMature() const { return age >= maturation_age; }
 };

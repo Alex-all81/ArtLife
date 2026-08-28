@@ -181,6 +181,7 @@ private:
         bool alive = false;
         int last_x = -1;
         int last_y = -1;
+        DeathReason death_reason = DeathReason::ALIVE;
     };
     uint32_t tracked_animal_id = 0;
     bool show_tracker_window = false;

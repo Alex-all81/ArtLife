@@ -961,6 +961,11 @@ void GUI::renderImGui() {
                 formatWithSeparators(animalCount).c_str(), 
                 formatWithSeparators(plantCellsCount).c_str(), 
                 plantCellsCount > 0 ? (float)plantCount / plantCellsCount : 0.0f);
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::Text("Cumulative Animals (all time): %s", formatWithSeparators(simulation.cumulative_animal_count.load()).c_str());
+        ImGui::EndTooltip();
+    }
     ImGui::Text("Herb: %s | Omni: %s | Carn: %s", 
                 formatWithSeparators(herbCount).c_str(), 
                 formatWithSeparators(omniCount).c_str(), 
@@ -1201,18 +1206,20 @@ void GUI::renderImGui() {
         if (tracked_animal_id == 0 || tracker_history.empty()) {
             ImGui::Text("No animal is currently tracked.");
         } else {
-            ImGui::Text("Tracking Dynasty of Patriarch ID: %u", tracked_animal_id);
+            ImGui::Text("Tracking Dynasty of Patriarch ID: %u (Recursive descendants listed below)", tracked_animal_id);
             ImGui::Separator();
             
-            if (ImGui::BeginTable("DynastyTable", 11, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
-                ImGui::TableSetupColumn("Role");
+            if (ImGui::BeginTable("DynastyTable", 12, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
                 ImGui::TableSetupColumn("ID");
+                ImGui::TableSetupColumn("Parent ID");
                 ImGui::TableSetupColumn("Born (Tick)");
                 ImGui::TableSetupColumn("Age");
                 ImGui::TableSetupColumn("Energy");
                 ImGui::TableSetupColumn("Size");
                 ImGui::TableSetupColumn("Speed");
                 ImGui::TableSetupColumn("Power");
+                ImGui::TableSetupColumn("Sight");
+                ImGui::TableSetupColumn("Smell");
                 ImGui::TableSetupColumn("Social");
                 ImGui::TableSetupColumn("Altruism");
                 ImGui::TableSetupColumn("Coords (X, Y)");
@@ -1222,20 +1229,40 @@ void GUI::renderImGui() {
                     const auto& info = tracker_history[i];
                     ImGui::TableNextRow();
                     
-                    ImVec4 text_color = info.alive ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f) : ImVec4(1.0f, 0.4f, 0.4f, 1.0f);
+                    ImVec4 text_color = ImVec4(0.4f, 1.0f, 0.4f, 1.0f); // Зеленый для живых
+                    if (!info.alive) {
+                        if (info.death_reason == DeathReason::STARVATION) {
+                            text_color = ImVec4(0.6f, 0.6f, 0.6f, 1.0f); // Серый для истощения
+                        } else if (info.death_reason == DeathReason::COMBAT) {
+                            text_color = ImVec4(1.0f, 0.4f, 0.4f, 1.0f); // Красный для убийства в бою
+                        } else if (info.death_reason == DeathReason::OLD_AGE) {
+                            text_color = ImVec4(0.55f, 0.27f, 0.07f, 1.0f); // Темно-коричневый для старости
+                        } else {
+                            text_color = ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
+                        }
+                    }
                     
+                    // Столбец 1: ID
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::TextColored(text_color, i == 0 ? "Patriarch" : "Offspring");
-                    
-                    ImGui::TableSetColumnIndex(1);
                     ImGui::TextColored(text_color, "%u", info.id);
                     
+                    // Столбец 2: Parent ID
+                    ImGui::TableSetColumnIndex(1);
+                    if (info.parent_id != 0) {
+                        ImGui::TextColored(text_color, "%u", info.parent_id);
+                    } else {
+                        ImGui::TextColored(text_color, "Start Spwn");
+                    }
+                    
+                    // Столбец 3: Тик рождения
                     ImGui::TableSetColumnIndex(2);
                     ImGui::TextColored(text_color, "%d", info.birth_tick);
                     
+                    // Столбец 4: Возраст
                     ImGui::TableSetColumnIndex(3);
                     ImGui::TextColored(text_color, "%d / %d", info.age, info.max_age);
                     
+                    // Столбец 5: Энергия
                     ImGui::TableSetColumnIndex(4);
                     if (info.alive) {
                         ImGui::TextColored(text_color, "%.1f", info.energy);
@@ -1243,24 +1270,46 @@ void GUI::renderImGui() {
                         ImGui::TextColored(text_color, "Dead");
                     }
                     
+                    // Столбец 6: Размер (генетический/фактический)
                     ImGui::TableSetColumnIndex(5);
                     ImGui::TextColored(text_color, "%.2f / %.2f", info.genes.size, info.actual_size);
                     
+                    // Столбец 7: Скорость
                     ImGui::TableSetColumnIndex(6);
                     ImGui::TextColored(text_color, "%.2f", info.genes.speed);
                     
+                    // Столбец 8: Сила
                     ImGui::TableSetColumnIndex(7);
                     ImGui::TextColored(text_color, "%.2f", info.genes.power);
                     
+                    // Столбец 9: Зрение
                     ImGui::TableSetColumnIndex(8);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.sight);
+                    
+                    // Столбец 10: Обоняние
+                    ImGui::TableSetColumnIndex(9);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.smell);
+                    
+                    // Столбец 11: Социальность
+                    ImGui::TableSetColumnIndex(10);
                     ImGui::TextColored(text_color, "%.2f", info.genes.socialBias);
                     
-                    ImGui::TableSetColumnIndex(9);
+                    // Столбец 12: Альтруизм
+                    ImGui::TableSetColumnIndex(11);
                     ImGui::TextColored(text_color, "%.2f", info.genes.altruism);
                     
-                    ImGui::TableSetColumnIndex(10);
+                    // Столбец 13: Координаты
+                    ImGui::TableSetColumnIndex(12);
                     if (info.last_x != -1) {
-                        ImGui::TextColored(text_color, "[%d, %d]%s", info.last_x, info.last_y, info.alive ? "" : " (Death)");
+                        if (info.alive) {
+                            ImGui::TextColored(text_color, "[%d, %d]", info.last_x, info.last_y);
+                        } else {
+                            const char* reason_str = "Dead";
+                            if (info.death_reason == DeathReason::STARVATION) reason_str = "Exhaustion";
+                            else if (info.death_reason == DeathReason::COMBAT) reason_str = "Killed";
+                            else if (info.death_reason == DeathReason::OLD_AGE) reason_str = "Old Age";
+                            ImGui::TextColored(text_color, "[%d, %d] (%s)", info.last_x, info.last_y, reason_str);
+                        }
                     } else {
                         ImGui::TextColored(text_color, "N/A");
                     }
@@ -1292,21 +1341,38 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
         return;
     }
 
+    // Сохраняем набор всех ID, которые принадлежат к отслеживаемой династии
+    std::vector<uint32_t> dynasty_ids;
+    if (tracker_history.empty()) {
+        dynasty_ids.push_back(tracked_animal_id);
+    } else {
+        for (const auto& info : tracker_history) {
+            dynasty_ids.push_back(info.id);
+        }
+    }
+
     // Помечаем всех текущих как временно «мертвых»
     for (auto& info : tracker_history) {
         info.alive = false;
     }
 
-    // Сканируем сетку, чтобы обновить живых и добавить новых потомков
+    // Сканируем сетку, чтобы обновить живых, зафиксировать причину смерти и добавить потомков (рекурсивно!)
     for (int i = 0; i < (int)grid.size(); ++i) {
         const Cell& cell = grid[i];
+        
+        // У особи совпадает ID с кем-то из династии (живая или свежеумершая)
+        uint32_t aid = cell.animal.id;
+        
+        // Поиск в существующей истории
+        auto it = std::find_if(tracker_history.begin(), tracker_history.end(), [aid](const TrackedAnimalInfo& info) {
+            return info.id == aid;
+        });
+
         if (cell.animal.alive) {
-            uint32_t aid = cell.animal.id;
             uint32_t apid = cell.animal.parent_id;
             
             // 1. Это сам наблюдаемый патриарх!
             if (aid == tracked_animal_id) {
-                // Если истории еще нет (первая инициализация), добавим её
                 if (tracker_history.empty()) {
                     TrackedAnimalInfo info;
                     info.id = cell.animal.id;
@@ -1314,9 +1380,10 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                     info.genes = cell.animal.genes;
                     info.birth_tick = cell.animal.birth_tick;
                     tracker_history.push_back(info);
+                    it = tracker_history.begin();
+                    dynasty_ids.push_back(aid);
                 }
                 
-                // Обновляем динамические данные патриарха
                 auto& parent_info = tracker_history[0];
                 parent_info.age = cell.animal.age;
                 parent_info.energy = cell.animal.energy;
@@ -1327,41 +1394,47 @@ void GUI::updateTrackerHistory(const std::vector<Cell>& grid, int width, int hei
                 parent_info.last_y = i / width;
             }
             
-            // 2. Это потомок нашего патриарха!
-            else if (apid == tracked_animal_id) {
-                // Проверим, есть ли он уже в списке потомков (индексы 1..N)
-                bool found = false;
-                for (size_t k = 1; k < tracker_history.size(); ++k) {
-                    if (tracker_history[k].id == aid) {
-                        auto& child_info = tracker_history[k];
-                        child_info.age = cell.animal.age;
-                        child_info.energy = cell.animal.energy;
-                        child_info.actual_size = cell.animal.actual_size;
-                        child_info.max_age = cell.animal.max_age;
-                        child_info.alive = true;
-                        child_info.last_x = i % width;
-                        child_info.last_y = i / width;
-                        found = true;
-                        break;
+            // 2. Это потомок (родитель которого находится в нашей династии!)
+            else {
+                bool parent_in_dynasty = std::find(dynasty_ids.begin(), dynasty_ids.end(), apid) != dynasty_ids.end();
+                if (parent_in_dynasty) {
+                    if (it != tracker_history.end()) {
+                        // Обновляем существующего потомка
+                        it->age = cell.animal.age;
+                        it->energy = cell.animal.energy;
+                        it->actual_size = cell.animal.actual_size;
+                        it->max_age = cell.animal.max_age;
+                        it->alive = true;
+                        it->last_x = i % width;
+                        it->last_y = i / width;
+                    } else {
+                        // Это новый потомок (ребенок, внук, правнук и т.д.)! Добавляем его!
+                        TrackedAnimalInfo info;
+                        info.id = cell.animal.id;
+                        info.parent_id = cell.animal.parent_id;
+                        info.genes = cell.animal.genes;
+                        info.birth_tick = cell.animal.birth_tick;
+                        info.age = cell.animal.age;
+                        info.energy = cell.animal.energy;
+                        info.actual_size = cell.animal.actual_size;
+                        info.max_age = cell.animal.max_age;
+                        info.alive = true;
+                        info.last_x = i % width;
+                        info.last_y = i / width;
+                        
+                        tracker_history.push_back(info);
+                        dynasty_ids.push_back(aid); // добавляем в список династии для дальнейшего рекурсивного отслеживания!
                     }
                 }
-                
-                // Если это новый детеныш, добавляем его в историю!
-                if (!found) {
-                    TrackedAnimalInfo info;
-                    info.id = cell.animal.id;
-                    info.parent_id = cell.animal.parent_id;
-                    info.genes = cell.animal.genes;
-                    info.birth_tick = cell.animal.birth_tick;
-                    info.age = cell.animal.age;
-                    info.energy = cell.animal.energy;
-                    info.actual_size = cell.animal.actual_size;
-                    info.max_age = cell.animal.max_age;
-                    info.alive = true;
-                    info.last_x = i % width;
-                    info.last_y = i / width;
-                    tracker_history.push_back(info);
-                }
+            }
+        } else {
+            // Мертвая ячейка со следом смерти из нашей династии!
+            if (it != tracker_history.end() && it->alive) {
+                // Если мы поймали момент смерти (ранее был жив, сейчас мертв):
+                it->alive = false;
+                it->death_reason = cell.animal.death_reason;
+                it->last_x = i % width;
+                it->last_y = i / width;
             }
         }
     }
