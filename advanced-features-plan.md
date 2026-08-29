@@ -1,4 +1,4 @@
-# Advanced Evolution Features Plan: Health, Energy & Non-Linear Combat Immunology
+# Advanced Evolution Features Plan: Health, Energy & Spectrally Segmented Senses
 
 This plan outlines the next phase of premium biological features designed to elevate the simulation's depth, realism, and evolutionary game theory dynamics.
 
@@ -23,56 +23,73 @@ Currently, an animal dies instantly when `energy <= 0`. We will split this into 
 
 ---
 
-## Feature 2: High-Dimensional Immunological Combat Bitmasks
+## Feature 2: 8-Bit Discrete Combat Weapon Masks
 
-Instead of simple physical attributes, combat is governed by a **32-bit Attack Mask** (`AttackMask`) and a **32-bit Defense Mask`** (`DefenseMask`) representing a complex, multi-dimensional co-evolutionary arms race.
+Instead of abstract 32-bit arrays, combat utilizes highly readable **8-bit Attack and Defense Masks** representing discrete, named biological adaptations:
+* **8 Attack bits (Weapons):** Claws, Fangs, Horns, Sting, Acid Glands, Electric Charge, Tail Strike, Trample.
+* **8 Defense bits (Shields):** Carapace, Thick Hide, Camouflage, Spine Spikes, Bitter Toxicity, Agility/Dodge, Shell, Herd Shield.
 
 ### 1. The Matchup Advantage Formula
-The advantage of attacker $F_1$ over defender $F_2$ is computed continuously using high-speed processor popcount instructions:
+The advantage of attacker $F_1$ over defender $F_2$ is computed continuously using popcount:
 $$\text{Adv}(F_1, F_2) = \text{PopCount}(F_1.\text{AttackMask} \ \&\ \sim F_2.\text{DefenseMask})$$
-This represents the number of attack vectors that the defender has no defensive antidotes for.
 
 ### 2. Solving the "All-Ones" Over-Specialization (Max-Out) Exploitation
-To prevent the dominant evolutionary strategy from being "set all 64 bits to 1", we introduce two balancing constraints:
+To prevent the dominant evolutionary strategy from being "set all bits to 1", we introduce two balancing constraints:
 
-#### Constraint A: Thermodynamic/Metabolic Cost of Complexity
+#### Constraint A: Metabolic Cost of Active Weapons
 Every active bit in either `AttackMask` or `DefenseMask` increases the animal's base metabolic rate.
 $$\text{ExtraMetabolism} = (\text{PopCount}(\text{AttackMask}) + \text{PopCount}(\text{DefenseMask})) \times \text{cost\_per\_bit}$$
-*If an animal activates too many weapons/defenses, its energy consumption explodes, causing rapid starvation. This strictly forces specialization (e.g., maintaining only 3-5 high-value combat vectors).*
+*If an animal activates too many biological weapons, its energy consumption explodes, causing rapid starvation, forcing strict tactical specialization (e.g., maintaining only 2-3 high-value weapons).*
 
 #### Constraint B: Situational Environmental Terrain Masks (Fuzzy Terrain)
-On each tick, the simulation generates an environmental combat mask `EnvMask` representing active terrain advantages (e.g., fighting on trees, in water, in dense forest, or in darkness).
+On each tick, the simulation generates an environmental combat mask `EnvMask` representing active terrain advantages (e.g., fighting in wetlands disables electric charge, while open spaces trample).
 $$\text{Adv}(F_1, F_2) = \text{PopCount}((F_1.\text{AttackMask} \ \&\ \text{EnvMask}) \ \&\ \sim F_2.\text{DefenseMask})$$
-*This introduces non-linearity. Certain weapons are disabled or amplified by current seasons or local plant density, meaning there is no single "perfect" bitmask.*
-
-### 3. Diet Connection
-* **Carnivores/Predators (`dietBias >= 0.5f`):** Have a higher mutation rate and lower metabolic cost for `AttackMask` bits.
-* **Herbivores (`dietBias < 0.5f`):** Have a higher mutation rate and lower metabolic cost for `DefenseMask` bits (encouraging defensive shells, camouflage, and speed escapes).
 
 ---
 
-## Feature 3: Visualization & GUI Enhancements
+## Feature 3: Sensory Spectrums & Continuous Camouflage Matching
+
+To represent sensory organs realistically, **senses retain their continuous intensity (range)** but are paired with **continuous genetic wavelengths (spectrums)**, forcing a highly accurate, non-linear camouflage matching game.
+
+### 1. New Continuous Genes
+* `Sight_Wavelength` (continuous `0.0` to `1.0`) — represents the visual light spectrum the eyes are optimized to detect (e.g., infrared, visible, ultraviolet).
+* `Camo_Wavelength` (continuous `0.0` to `1.0`) — represents the skin's actual camouflage pigment wavelength.
+* `Smell_Chemical` (continuous `0.0` to `1.0`) — represents the chemical group the olfactory receptors are sensitive to (e.g., plant sap, meat/blood, pheromones).
+* `Scent_Profile` (continuous `0.0` to `1.0`) — represents the animal's actual emitted chemical scent.
+
+### 2. Spectral Detection Formula
+When animal $A$ scans an adjacent cell containing animal $B$, its **effective detection range** depends continuously on how closely its receptor wavelength matches $B$'s camouflage wavelength:
+$$\text{effective\_sight\_range} = \text{Sight} \times (1.0\text{f} - |A.\text{Sight\_Wavelength} - B.\text{Camo\_Wavelength}|)$$
+$$\text{effective\_smell\_range} = \text{Smell} \times (1.0\text{f} - |A.\text{Smell\_Chemical} - B.\text{Scent\_Profile}|)$$
+
+* **Perfect Match:** If $A$ is optimized for green detection ($0.7$) and $B$ has green camo ($0.7$), $A$ spots $B$ at full range.
+* **Mismatched Camo:** If $B$'s camo wavelength ($0.7$) differs from the predator's sight receptor ($0.2$, e.g., night vision), the detection range is cut in half, representing effective camouflage.
+
+### 3. Light & Vegetation Sensation Filters
+* **Sunlight (Day/Night Cycles):**
+  * In darkness (night, winter), **visual** sight is forcefully zeroed out: $\text{effective\_sight\_range} = 0$. 
+  * Only animals that developed **olfactory (smell)** receptors can detect neighbors in the dark, creating a nocturnally dominated niche.
+* **Plant Density & Size (Dense Grass and Forest):**
+  * **Tall Forests (`plant_size > 1.5f`):** Scramble visual camouflage patterns, reducing `effective_sight_range` but **amplifying** olfactory `effective_smell_range` due to lingering scents in the stagnant forest air.
+  * **Low Dense Grass (`plant_count > 100`):** Provides physical cover, artificially shifting the grass cell's background wavelength closer to $B$'s `Camo_Wavelength` and reducing predator sight detection.
+
+---
+
+## Feature 4: Visualization & GUI Enhancements
 
 We will implement high-signal, professional visualizations for these new systems:
 
-### 1. The 8-Axis Gene Octagram (Radar Chart)
-Inside the `Selected Cell Info` window, the animal's 8 base genes (*Size, Speed, Power, Sight, Smell, Social, Altruism, Diet*) will be plotted on a gorgeous **8-Axis Radar Chart**:
-* *Giant Herd Mammoths* will have shapes pulled towards Size, Power, Social, and Altruism.
-* *Solitary Fast Carnivores* will have shapes pulled towards Speed, Power, Sight, and Smell.
+### 1. The Global 8-Axis Gene Octagram (Global Radar Chart)
+Inside the `Selected Cell Info` window, we will implement an **8-Axis Radar Chart** representing the fundamental physical/behavioral genes (*Size, Speed, Power, Sight, Smell, Social, Altruism, Diet*).
 
-```
-       Size
-        /\
-  Smell/  \Speed
-      |    |
- Sight|  * |Power
-      \   /
-  Social\/Altruism
-       Diet
-```
+To make it a true masterpiece of information density, the chart will display **four nested polygons simultaneously**:
+1. 🟥 **Max Polygon (Outer Outline):** Shows the maximum values of each gene currently alive in the entire world.
+2. 🟩 **Median Polygon (Middle Shaded):** Shows the median values of each gene currently alive in the entire world.
+3. 🟦 **Min Polygon (Inner Outline):** Shows the minimum values of each gene currently alive in the entire world.
+4. 🟡 **Selected Animal Line (Thick colored line with dots):** Shows the actual genes of the currently selected animal.
 
-### 2. Offense vs. Defense Color Mapping
-On the main map, animals will be colored using a highly intuitive linear color blend:
+### 2. Offense vs. Defense Color Mapping (The Red-Blue Posture Spectrum)
+On the main map, animals will be colored using a highly intuitive linear color blend indicating their combat posture:
 * 🟥 **Pure Red (Offense):** High `PopCount(AttackMask)` and low `PopCount(DefenseMask)` (Glass-Cannon Predators).
 * 🟦 **Pure Blue (Defense):** High `PopCount(DefenseMask)` and low `PopCount(AttackMask)` (Armored Herbivores).
 * 🟪 **Purple/Magenta (Balanced):** Equal parts Attack and Defense.
@@ -80,34 +97,6 @@ On the main map, animals will be colored using a highly intuitive linear color b
 
 ### 3. Combat Profile Bars
 Inside the selected cell panel, draw three small colored bars showing the exact `PopCount` of active attack bits, active defense bits, and the current environment alignment.
-
----
-
-## Feature 4: Sensory Arms Race & Environmental Perception
-
-Currently, `Sight` and `Smell` genes often decay to 0. In crowded ecosystems protected by herd sociality, the metabolic cost of maintaining these organs outweighs their benefits. Additionally, for performance and thread-safety (avoiding deep lock chains), true "long-range" vision across multiple grid cells is computationally prohibitive.
-
-To make senses critical for survival within the **local neighborhood (adjacent cells)**, we will apply the same PopCount immunological bitmask logic to **pre-combat interaction (Detection and Camouflage)**, heavily modified by the local environment.
-
-### 1. The Stealth vs. Detection Arms Race (Ключ-Замок для Органов Чувств)
-We will introduce two new 16-bit masks to `Animal`: `CamoMask` (Camouflage/Stealth) and `DetectMask` (Perception/Vision).
-* **Detection Rule (Local Cell Processing):** When an animal decides whether to attack a neighbor or run away, it must first "see" them. It cannot detect an opponent unless its `DetectMask` breaks the opponent's `CamoMask`.
-  $$\text{Visibility}(A \to B) = \text{PopCount}(A.\text{DetectMask} \ \&\ \sim B.\text{CamoMask})$$
-  *(If B has highly specialized camouflage bits and A lacks the matching detection bits, B is essentially invisible. A predator will walk past B without attacking, and prey will walk right into A's jaws without fleeing!)*
-
-### 2. Environmental Sensory Filters (Влияние Среды на Маскировку)
-Just like combat, sensory masks are dynamically filtered by the local terrain (`EnvMask`):
-* **Sunlight (Day/Night Cycles):**
-  * In darkness (night, winter), **visual** detection bits in the `DetectMask` are forcefully zeroed out (disabled). 
-  * Only animals that mutated **olfactory (smell)** or thermal bits will be able to detect neighbors in the dark.
-* **Plant Density & Size (Густая трава и Леса):**
-  * **Tall Forests (`plant_size > 1.5f`):** Dense tree trunks scramble visual camouflage patterns. Visual `CamoMask` bits become less effective, but olfactory (smell) `DetectMask` bits are heavily amplified due to lingering scents in the stagnant forest air.
-  * **Low Dense Grass (`plant_count > 100`):** Provides absolute physical cover for small animals (`actual_size < 0.5f`), artificially activating extra `CamoMask` bits and rendering them nearly immune to detection by giant predators.
-
-### Evolutionary Impact
-* This creates a continuous, high-stakes arms race for perception. If a herd evolves perfect "tall grass camouflage," local predators will starve until a mutant is born with "smell-based detection" bits.
-* The ecosystem will split into distinct sensory niches: diurnal, visually reliant hunters in the open plains, and nocturnal, smell-reliant ambush predators in the dense forests.
-* All of this occurs strictly within the high-performance local-cell lock radius, maintaining perfect 60+ TPS!
 
 ---
 
