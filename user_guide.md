@@ -2,7 +2,7 @@
 
 Welcome to **ArtLife Sim v2.0**, an advanced evolutionary sandbox where plants and animals interact, reproduce, and adapt under biophysical, environmental, and social constraints. 
 
-This guide is designed for educators, biologists, and simulation enthusiasts. It explains the core rules of life in this virtual world, the genetic makeup of its inhabitants, and how to use the interactive control panels to observe and guide the ecosystem.
+This guide is designed for educators, biologists, and simulation enthusiasts. It explains the core rules of life in this virtual world, the genetic makeup of its inhabitants, and how to use the interactive control panels to observe, save, and guide the ecosystem.
 
 ---
 
@@ -56,7 +56,7 @@ Every animal is born with a unique set of **11 hereditary genes** that dictate i
 
 ## 2. Interactive User Interface (GUI)
 
-The simulator is designed to be highly responsive and lightweight, dividing the screen into several functional areas:
+The simulator is designed to be highly responsive, dividing the screen into several functional panels:
 
 ```
 +-------------------------------------------------------------------+
@@ -81,7 +81,7 @@ The simulator is designed to be highly responsive and lightweight, dividing the 
 +-------------------------------------------------------------------+
 ```
 
-### A. Main World View Map
+### A. Main World View Map & Legend Isolation (Выделение в легенде)
 The central viewport displays the grid. You can toggle between several high-contrast view modes:
 1. **Classic Mode:** A combined view of the complete ecosystem. 
    * **Animals (Blue to Red):** Blue pixels are Herbivores, Yellow are Omnivores, and Red are Carnivores.
@@ -89,7 +89,8 @@ The central viewport displays the grid. You can toggle between several high-cont
    * **Soil Fertility (Grayscale background):** Black is barren, white is highly fertile.
 2. **Animals Only:** Displays only animal locations and dietary classes, hiding plants.
 3. **Plants & Density:** Visualizes vegetation density gradients.
-4. **Genetic Heatmaps:** Color-code animals across the map based on specific genes (Energy, Age, Diet, Size, Speed, Power, Social, Altruism) to observe evolutionary trends in real-time.
+4. **Genetic Heatmaps:** Color-code animals across the map based on specific genes (Energy, Age, Diet, Size, Speed, Power, Social, Altruism) to observe evolutionary trends.
+* **Legend Range Isolation (Выделение кликом):** When viewing any Heatmap, you can left-click and hold directly on the gradient legend at the top. This dims all unrelated cells, **highlighting only animals or cells within the chosen range (+/- 10% deviation)**. The tooltip immediately shows what percentage of the entire landscape or animal population falls within your selection!
 
 ### B. Climate Control Panel
 Adjust global world parameters on the fly using the custom slider handles:
@@ -97,20 +98,37 @@ Adjust global world parameters on the fly using the custom slider handles:
 * **Seasons Period:** Sets the speed of seasonal temperature and light oscillations.
 * **Fertility Decay:** Adjusts how quickly soil nutrients deplete under heavy vegetation.
 
-### C. Analytical Dynasty Tracker Table
-Left-clicking on any animal and pressing **"Track Animal & Offspring"** opens a dedicated family tree table. 
-* **Recursive Family Tree:** Automatically registers and displays the patriarch and all its dynamic recursive descendants across multiple generations.
+### C. Selected Cell Info Panel (Наблюдение за ячейкой)
+Left-clicking on any grid square opens the **Selected Cell Info** panel. It displays a wealth of real-time diagnostic parameters:
+* **Soil/Vegetation Data:** Soil Fertility, Carrion density, Plant count (0–255), total Plant Energy, and average Plant Genes (Size & Toughness/Power).
+* **Animal Diagnostics (if present):** Displays the animal's ID, Parent ID, current age, maximum age, energy, genetic size, actual size, speed, power, sensory sight, sensory smell, sociality, and altruism.
+* **Hereditary Radar Octagram (Радарный график генов):** A beautiful 8-axis spider chart visually depicting the animal's physical and behavioral "ecological profile". You can instantly see if the animal is a heavy slow tank, a social herder, or a fast solitary hunter.
+* **"Track Animal & Offspring" Button:** Click this to register this animal as the patriarch of a tracked dynasty.
+
+### D. Mutation & Genetic Controls (Управление мутациями)
+Inside the **Intervention Panel**, you can adjust sliders governing the mutation engine during reproduction:
+* **Mutation Step (Шаг мутации):** Controls the maximum variance of genes when copied to children (larger step means faster, more volatile adaptations; smaller step means stabler traits).
+* **Replace Factor (Шанс замены):** Dictates the probability that a gene is completely randomized rather than slightly mutated during birth, opening up the gene pool to sudden, drastic leaps.
+
+### E. Global Genes Analysis Window (Окно глобального анализа)
+The **Genes** (or **Analytics**) window draws real-time historical graphs:
+* **Population Dynamics:** Track the counts of Herbivores, Omnivores, Carnivores, and Plants over thousands of ticks.
+* **Genetic Drift Plots:** View the global average distribution of active genes across the entire world, helping you identify if the world is currently selecting for giants, fast runners, or high altruism.
+
+### F. Save/Load & JSON Configuration (Сохранения и Конфигурация)
+* **Starting Configuration (`config.json`):** Holds all default physical, metabolic, and social constants. You can edit this file to change the world size, initial populations, or biological costs before starting the application.
+* **Binary Snapshots (`.bin` files):** You can save the entire state of the grid, plant densities, and animal properties into a binary file.
+* **Reproducibility JSONs (`.bin.json`):** Saving a snapshot automatically creates a companion `.json` configuration next to it. This companion config saves all exact constants and dimensions of the world, guaranteeing 100% flawless reproducibility when loading a snapshot.
+
+### G. Analytical Dynasty Tracker Table
+Track family lines across multiple generations in a thread-safe, synchronous tabular view:
 * **Color-Coded Status & Death Reasons:**
   * 🟩 **Green:** The animal is alive and moving.
   * ⬜ **Gray (Exhaustion):** Perished due to starvation, metabolic exhaustion, or manual deletion.
   * 🟥 **Red (Killed):** Slain in combat by a predator. Displays the exact coordinates and energy at death.
   * 🟫 **Dark Brown (Old Age):** Passed away peacefully of old age after exceeding its maximum lifespan.
-* **Interactive Highlights:** Selecting any row in the table (alive or dead) draws a pulsating circular highlight on the map (**Cyan** for living, **Orange/Red** for the exact cell of perishing) so you can inspect where they lived or died.
+* **Interactive Highlights:** Selecting any row in the table draws a pulsating circular highlight on the map (**Cyan** for living, **Orange/Red** for the exact cell of perishing) so you can inspect where they lived or died.
 * **Spreadsheet Export:** Clicking **"Copy Table (TSV)"** formats the entire dynamic lineage history as a Tab-Separated Values string in your clipboard. You can immediately paste it into **Excel, Google Sheets, or Notion** for scientific charting!
-
-### D. Simulation Controls & Intervention
-* **Step Button:** Hold down the **"Step"** button to advance the simulation frame-by-frame.
-* **Intervention Buttons:** Click **"Clear Animals"** or **"Clear Plants"** to instantly clear populations and test carrying capacity, or seed new ones using the spawn controls.
 
 ---
 
