@@ -25,7 +25,7 @@ Currently, an animal dies instantly when `energy <= 0`. We will split this into 
 
 ## Feature 2: 8-Bit Discrete Combat Weapon Masks
 
-Instead of abstract 32-bit arrays, combat utilizes highly readable **8-bit Attack and Defense Masks** representing discrete, named biological adaptations:
+Combat utilizes highly readable **8-bit Attack and Defense Masks** representing discrete, named biological adaptations:
 * **8 Attack bits (Weapons):** Claws, Fangs, Horns, Sting, Acid Glands, Electric Charge, Tail Strike, Trample.
 * **8 Defense bits (Shields):** Carapace, Thick Hide, Camouflage, Spine Spikes, Bitter Toxicity, Agility/Dodge, Shell, Herd Shield.
 
@@ -57,13 +57,24 @@ To represent sensory organs realistically, **senses retain their continuous inte
 * `Smell_Chemical` (continuous `0.0` to `1.0`) — represents the chemical group the olfactory receptors are sensitive to (e.g., plant sap, meat/blood, pheromones).
 * `Scent_Profile` (continuous `0.0` to `1.0`) — represents the animal's actual emitted chemical scent.
 
-### 2. Spectral Detection Formula
-When animal $A$ scans an adjacent cell containing animal $B$, its **effective detection range** depends continuously on how closely its receptor wavelength matches $B$'s camouflage wavelength:
-$$\text{effective\_sight\_range} = \text{Sight} \times (1.0\text{f} - |A.\text{Sight\_Wavelength} - B.\text{Camo\_Wavelength}|)$$
-$$\text{effective\_smell\_range} = \text{Smell} \times (1.0\text{f} - |A.\text{Smell\_Chemical} - B.\text{Scent\_Profile}|)$$
+### 2. Trigonometric Cosine Spectral Matching (Нелинейное Согласование Волн)
+Light and chemical signals behave like periodic physical waves. The color spectrum itself is a closed loop (red, green, blue, purple, and back to red). 
 
-* **Perfect Match:** If $A$ is optimized for green detection ($0.7$) and $B$ has green camo ($0.7$), $A$ spots $B$ at full range.
-* **Mismatched Camo:** If $B$'s camo wavelength ($0.7$) differs from the predator's sight receptor ($0.2$, e.g., night vision), the detection range is cut in half, representing effective camouflage.
+To represent this periodic non-linearity elegantly, genetic wavelengths are mapped to angles on the unit circle ($\theta \in [0, 2\pi]$) using sine and cosine. The **effective match factor** between attacker $A$ and prey $B$ is computed using the **cosine of their phase difference**:
+
+$$\theta_A = A.\text{Sight\_Wavelength} \times 2\pi, \quad \theta_B = B.\text{Camo\_Wavelength} \times 2\pi$$
+$$\text{MatchFactor} = 0.5\text{f} + 0.5\text{f} \times \cos(\theta_A - \theta_B)$$
+
+We then calculate the continuous effective range of $A$'s senses:
+$$\text{effective\_sight\_range} = \text{Sight} \times \text{MatchFactor}$$
+$$\text{effective\_smell\_range} = \text{Smell} \times (0.5\text{f} + 0.5\text{f} \times \cos(\theta_{A,\text{smell}} - \theta_{B,\text{scent}}))$$
+
+#### Why this is Mathematically & Biologically Superior:
+* **Periodic Closed Wheel:** The visual spectrum is closed natively. Wavelengths of $0.0$ and $1.0$ represent the same hue (Magenta/Red), resolving naturally.
+* **Fuzzy Bell-Curve Response:** Real biological photoreceptors (cones and rods) have a smooth, non-linear bell-curve response to wavelengths. The cosine matching formula acts as a perfect smooth bell-curve, eliminating sharp corners and offering highly realistic genetic adaptation thresholds.
+  * **Perfect Match ($\theta_A = \theta_B$):** $\cos(0) = 1.0 \implies \text{MatchFactor} = 1.0$ (Full detection range).
+  * **Perpendicular Mismatch ($\Delta\theta = \pi/2$):** $\cos(\pi/2) = 0.0 \implies \text{MatchFactor} = 0.5$ (Detection range halved).
+  * **Opposite Counter ($\Delta\theta = \pi$):** $\cos(\pi) = -1.0 \implies \text{MatchFactor} = 0.0$ (Perfect camouflage, completely invisible).
 
 ### 3. Light & Vegetation Sensation Filters
 * **Sunlight (Day/Night Cycles):**
