@@ -3,6 +3,8 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 
+const std::string SIM_VERSION = "mvp/0";
+
 struct WorldConfig {
     int grid_width = 256;
     int grid_height = 256;

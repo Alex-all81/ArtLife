@@ -1,6 +1,6 @@
 # ArtLife Sim: User Guide & Simulation Mechanics
 
-Welcome to **ArtLife Sim v2.0**, an advanced evolutionary sandbox where plants and animals interact, reproduce, and adapt under biophysical, environmental, and social constraints. 
+Welcome to **ArtLife Sim**, an advanced evolutionary sandbox where plants and animals interact, reproduce, and adapt under biophysical, environmental, and social constraints. 
 
 This guide is designed for educators, biologists, and simulation enthusiasts. It explains the core rules of life in this virtual world, the genetic makeup of its inhabitants, and how to use the interactive control panels to observe, save, and guide the ecosystem.
 
