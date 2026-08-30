@@ -450,8 +450,24 @@ void GUI::run() {
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
+        // Обновляем выбранную особь на основе выделенной ячейки
+        if (has_selected_cell && selected_x >= 0 && selected_x < simulation.getWidth() && selected_y >= 0 && selected_y < simulation.getHeight()) {
+            const Cell& cell = guiGrid[selected_y * simulation.getWidth() + selected_x];
+            if (cell.animal.alive) {
+                radar_chart.setSelectedAnimal(&cell.animal);
+            } else {
+                radar_chart.setSelectedAnimal(nullptr);
+            }
+        } else {
+            radar_chart.setSelectedAnimal(nullptr);
+        }
+
         renderImGui();
         renderGeneWindow();
+        
+        // Отрисовка радарного графика генов (октаграмма)
+        radar_chart.draw(simulation, simulation.getGeneStatistics());
+        
         renderFileMenu();
 
         ImGui::Render();

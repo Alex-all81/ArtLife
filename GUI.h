@@ -1,5 +1,6 @@
 #pragma once
 #include "Simulation.h"
+#include "GeneRadarChart.h"
 #include <SDL.h>
 #include <vector>
 #include <cstdint>
@@ -172,6 +173,7 @@ private:
     // --- Система наблюдения за особью и потомством ---
     bool show_tracker_window = false;
     uint32_t selected_dynasty_row_id = 0;
+    GeneRadarChart radar_chart;
 
     // --- Система выделения ячеек на карте ---
     bool has_selected_cell = false;
