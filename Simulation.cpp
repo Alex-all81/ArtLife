@@ -27,6 +27,7 @@ uint8_t calculateSpeciesSignature(const Genes& genes) {
 }
 
 struct BehaviorContext {
+    Simulation& sim;
     Animal& animal;
     int x, y;
     int width, height;
@@ -47,24 +48,39 @@ struct BehaviorContext {
 // 1. Вспомогательные функции метаболизма
 // ==========================================
 
+} // namespace
+
 float getMetabolicRate(const Animal& a) {
-    return a.genes.size * 0.05f + (a.genes.sight + a.genes.smell) * 0.2f + 0.3f;
+    // Закон Клейбера: базовый метаболизм масштабируется сублинейно к размеру (степень 0.75)
+    float base_metabolism = std::pow(a.actual_size, 0.75f) * 0.15f;
+    float sensory_cost = (a.genes.sight + a.genes.smell) * 0.2f;
+    return base_metabolism + sensory_cost + 0.3f;
 }
 
-bool isDead(const Animal& a, int maxAge) {
-    int animalMaxAge = maxAge + static_cast<int>(a.genes.size * 20);
-    return a.energy <= 0.0f || a.age >= animalMaxAge;
+bool isDead(const Animal& a) {
+    return a.energy <= 0.0f || a.age >= a.max_age;
 }
+
+namespace {
 
 void processMetabolism(BehaviorContext& ctx) {
     ctx.animal.age++;
+    
+    // --- Расчет онтогенеза (актуального размера) ---
+    if (ctx.animal.isMature()) {
+        ctx.animal.actual_size = ctx.animal.genes.size;
+    } else {
+        float progress = (float)ctx.animal.age / (float)ctx.animal.maturation_age;
+        ctx.animal.actual_size = ctx.animal.genes.size * (0.2f + 0.8f * progress);
+    }
+    
     ctx.animal.energy = std::max(0.0f, ctx.animal.energy - getMetabolicRate(ctx.animal));
 }
 
 void handleDeath(BehaviorContext& ctx, float maxEnergy) {
     int idx = ctx.y * ctx.width + ctx.x;
     float remaining_energy = std::max(0.0f, ctx.animal.energy);
-    float biomass_energy = ctx.animal.genes.size * 0.5f;
+    float biomass_energy = ctx.animal.actual_size * 0.5f;
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
     ctx.nextGrid[idx].carrion += remaining_energy * 0.5f + biomass_energy * 0.2f;
     ctx.nextGrid[idx].fertility += remaining_energy * 0.2f + biomass_energy * 0.1f;
@@ -75,31 +91,52 @@ void handleDeath(BehaviorContext& ctx, float maxEnergy) {
 // 2. Вспомогательные функции питания
 // ==========================================
 
-float getHerbivoreEfficiency(const Animal& a) {
+float getHerbivoreEfficiency(const Animal& a, const Simulation& sim) {
+    if (!a.isMature()) {
+        // Детская диета: все малыши могут переваривать траву с эффективностью не менее child_eff_boost
+        return std::max(sim.config.child_eff_boost, 0.8f - 0.6f * a.genes.dietBias);
+    }
     return 0.8f - 0.6f * a.genes.dietBias;
 }
 
-float getCarnivoreEfficiency(const Animal& a) {
+float getCarnivoreEfficiency(const Animal& a, const Simulation& sim) {
+    if (!a.isMature()) {
+        // Детская диета: все малыши могут кушать мясо/падаль с эффективностью не менее child_eff_boost
+        return std::max(sim.config.child_eff_boost, 0.2f + 0.6f * a.genes.dietBias);
+    }
     return 0.2f + 0.6f * a.genes.dietBias;
 }
 
 void eatPlants(BehaviorContext& ctx, Cell& cCell, bool& ate) {
-    float herbEff = getHerbivoreEfficiency(ctx.animal);
-    if (ctx.animal.genes.dietBias >= 1.0f || cCell.plant_count == 0 || herbEff <= 0.0f) return;
+    float herbEff = getHerbivoreEfficiency(ctx.animal, ctx.sim);
+    bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias < 1.0f);
+    if (!can_eat || cCell.plant_count == 0 || herbEff <= 0.0f) return;
+    
+    int max_plants_to_eat = std::clamp(static_cast<int>(ctx.animal.actual_size), 1, static_cast<int>(cCell.plant_count));
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
+    float energy_needed = maxEnergy - ctx.animal.energy;
+    
+    if (energy_needed <= 0.0f) return;
     
     float E_avg = cCell.plant_energy / cCell.plant_count;
-    ctx.animal.energy += E_avg * herbEff;
+    float energy_per_plant = E_avg * herbEff;
     
-    cCell.plant_count--;
-    cCell.plant_energy = std::max(0.0f, cCell.plant_energy - E_avg);
+    if (energy_per_plant <= 0.0f) return;
+    
+    int plants_eaten = std::clamp(static_cast<int>(std::ceil(energy_needed / energy_per_plant)), 1, max_plants_to_eat);
+    
+    ctx.animal.energy += plants_eaten * energy_per_plant;
+    cCell.plant_count -= plants_eaten;
+    cCell.plant_energy = std::max(0.0f, cCell.plant_energy - plants_eaten * E_avg);
     ate = true;
 }
 
 void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
-    float carnEff = getCarnivoreEfficiency(ctx.animal);
-    if (ctx.animal.genes.dietBias <= 0.0f || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
+    float carnEff = getCarnivoreEfficiency(ctx.animal, ctx.sim);
+    bool can_eat = !ctx.animal.isMature() || (ctx.animal.genes.dietBias > 0.0f);
+    if (!can_eat || cCell.carrion <= 0.0f || carnEff <= 0.0f) return;
     
-    float maxEnergy = ctx.animal.genes.size * 10.0f;
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
     float maxEatAmount = (maxEnergy - ctx.animal.energy) / carnEff;
     float eatAmount = std::min({ carnEff * cCell.carrion, maxEatAmount, cCell.carrion });
     
@@ -113,6 +150,60 @@ void eatCarrion(BehaviorContext& ctx, Cell& cCell, bool& ate) {
     }
 }
 
+void shareEnergyAltruistically(BehaviorContext& ctx) {
+    if (ctx.animal.genes.altruism <= ctx.sim.config.altruism_threshold || ctx.animal.genes.socialBias <= 0.0f) return;
+    
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
+    // Делимся только если у самого взрослого есть избыток сытости
+    if (ctx.animal.energy < maxEnergy * ctx.sim.config.altruism_parent_threshold) return;
+    
+    float pool = ctx.animal.energy - (maxEnergy * ctx.sim.config.altruism_parent_reserve); // резервируем себе часть сытости
+    float share_amount = pool * ctx.animal.genes.altruism * ctx.sim.config.altruism_transfer_mult; // отдаем порцию сытости
+    
+    if (share_amount <= 0.1f) return;
+    
+    // Ищем самого голодного сородича из своего клана на соседних клетках
+    int best_ally_idx = -1;
+    float lowest_energy_ratio = 1.0f;
+    
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            int ax = (ctx.x + dx + ctx.width) % ctx.width;
+            int ay = (ctx.y + dy + ctx.height) % ctx.height;
+            int aIdx = ay * ctx.width + ax;
+            
+            Cell& nCell = const_cast<Cell&>(ctx.currentGrid[aIdx]);
+            if (nCell.animal.alive && nCell.animal.id != ctx.animal.id) {
+                if (nCell.animal.species_signature == ctx.animal.species_signature) {
+                    float ally_max = nCell.animal.actual_size * 10.0f;
+                    float ratio = nCell.animal.energy / ally_max;
+                    if (ratio < lowest_energy_ratio && ratio < ctx.sim.config.altruism_target_threshold) { // помогаем только тем, кто сыт менее порога
+                        lowest_energy_ratio = ratio;
+                        best_ally_idx = aIdx;
+                    }
+                }
+            }
+        }
+    }
+    
+    if (best_ally_idx != -1) {
+        // Передаем энергию голодному сородичу (детенышу или раненому товарищу)
+        Cell& targetCell = const_cast<Cell&>(ctx.currentGrid[best_ally_idx]);
+        while (ctx.nextGrid[best_ally_idx].lock.test_and_set(std::memory_order_acquire));
+        
+        float target_max = targetCell.animal.actual_size * 10.0f;
+        float space = target_max - targetCell.animal.energy;
+        float actual_transferred = std::min(share_amount, space);
+        
+        if (actual_transferred > 0.0f) {
+            targetCell.animal.energy += actual_transferred;
+            ctx.animal.energy -= actual_transferred;
+        }
+        ctx.nextGrid[best_ally_idx].lock.clear(std::memory_order_release);
+    }
+}
+
 void processFeeding(BehaviorContext& ctx, bool& ate) {
     int idx = ctx.y * ctx.width + ctx.x;
     Cell& cCell = const_cast<Cell&>(ctx.currentGrid[idx]);
@@ -121,6 +212,8 @@ void processFeeding(BehaviorContext& ctx, bool& ate) {
     if (!ate) {
         eatCarrion(ctx, cCell, ate);
     }
+    
+    shareEnergyAltruistically(ctx);
 }
 
 // ==========================================
@@ -150,33 +243,54 @@ void mutateGenes(Genes& childGenes, std::mt19937& rng, float mutation_step, floa
     }
 }
 
-void spawnChild(BehaviorContext& ctx, const Animal& child) {
+int spawnChild(BehaviorContext& ctx, const Animal& child) {
     int dx = (ctx.rng() % 3) - 1;
     int dy = (ctx.rng() % 3) - 1;
     int nIdx = ((ctx.y + dy + ctx.height) % ctx.height) * ctx.width + ((ctx.x + dx + ctx.width) % ctx.width);
     
+    int spawnedIdx = -1;
     while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
     if (!ctx.nextGrid[nIdx].animal.alive) {
         ctx.nextGrid[nIdx].animal = child;
+        spawnedIdx = nIdx;
     }
     ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+    return spawnedIdx;
 }
 
 void handleReproduction(BehaviorContext& ctx, float maxEnergy) {
+    if (!ctx.animal.isMature()) return;
     if (ctx.animal.energy < maxEnergy * ctx.animal.genes.threshold) return;
     
-    float repro_cost = ctx.animal.energy * 0.4f;
-    ctx.animal.energy -= repro_cost;
-    
     Animal child = ctx.animal;
-    child.id = ctx.rng();
+    child.id = ctx.sim.next_animal_id.fetch_add(1, std::memory_order_relaxed);
     child.age = 0;
-    child.energy = repro_cost;
     child.orig_idx = -1;
+    child.parent_id = ctx.animal.id;
+    child.birth_tick = ctx.sim.getTick();
     
     mutateGenes(child.genes, ctx.rng, ctx.mutation_step, ctx.replace_factor);
+    child.maturation_age = static_cast<int>(child.genes.size * ctx.sim.config.maturation_mult) + ctx.sim.config.maturation_add;
+    child.actual_size = child.genes.size * 0.2f;
     child.species_signature = calculateSpeciesSignature(child.genes);
-    spawnChild(ctx, child);
+    
+    float child_max_energy = child.actual_size * 10.0f;
+    child.energy = child_max_energy;
+    
+    float repro_cost = child_max_energy;
+    if (ctx.animal.energy <= repro_cost + 1.0f) return;
+    
+    float rand_bonus = getRandFloat(ctx.rng) * (ctx.sim.config.base_max_age * 0.5f);
+    child.max_age = ctx.sim.config.base_max_age + static_cast<int>(child.genes.size * child.genes.size * ctx.sim.config.lifespan_mult) + static_cast<int>(rand_bonus);
+    
+    int spawnedIdx = spawnChild(ctx, child);
+    if (spawnedIdx != -1) {
+        ctx.animal.energy -= repro_cost;
+        ctx.sim.cumulative_animal_count++;
+        if (child.is_tracked) {
+            ctx.sim.dynasty_tracker.handleBirth(child, ctx.sim.getTick(), spawnedIdx % ctx.width, spawnedIdx / ctx.width);
+        }
+    }
 }
 
 // ==========================================
@@ -199,8 +313,8 @@ float getHerbivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_
     float score = tCell.plant_energy * (1.0f - ctx.animal.genes.dietBias) * 2.0f;
     
     if (can_see && tCell.animal.alive && tCell.animal.genes.dietBias > 0.4f) {
-        if (tCell.animal.genes.size > ctx.animal.genes.size * 1.1f) {
-            score -= tCell.animal.genes.size * 15.0f * (1.0f - ctx.animal.genes.dietBias);
+        if (tCell.animal.actual_size > ctx.animal.actual_size * 1.1f) {
+            score -= ctx.animal.actual_size * 15.0f * (1.0f - ctx.animal.genes.dietBias);
         }
     }
     return score;
@@ -209,10 +323,10 @@ float getHerbivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_
 float getCarnivoreScore(const BehaviorContext& ctx, const Cell& tCell, bool can_see) {
     float score = 0.0f;
     if (can_see && tCell.animal.alive && tCell.animal.id != ctx.animal.id) {
-        if (tCell.animal.genes.size < ctx.animal.genes.size * 0.9f || ctx.animal.genes.power > tCell.animal.genes.power * 1.1f) {
+        if (tCell.animal.actual_size < ctx.animal.actual_size * 0.9f || ctx.animal.genes.power > tCell.animal.genes.power * 1.1f) {
             score += tCell.animal.energy * ctx.animal.genes.dietBias * 3.0f;
         } else {
-            score -= tCell.animal.genes.size * 5.0f * ctx.animal.genes.dietBias;
+            score -= ctx.animal.actual_size * 5.0f * ctx.animal.genes.dietBias;
         }
     }
     if (tCell.carrion > 0.0f) {
@@ -306,9 +420,18 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 // 5. Движение, Бой и Коллизии
 // ==========================================
 
-void deductMoveEnergy(Animal& a, float speed) {
-    a.energy = std::max(0.0f, a.energy - (a.genes.size * 0.1f + 0.5f + speed * a.genes.size * 0.25f));
+} // namespace
+
+void deductMoveEnergy(Animal& a, float speed, const Simulation& sim) {
+    // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
+    float base_step_cost = 0.5f;
+    float quadratic_drag = speed * speed * a.actual_size * sim.config.drag_mult;
+    float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
+    
+    a.energy = std::max(0.0f, a.energy - total_cost);
 }
+
+namespace {
 
 void addCarrion(BehaviorContext& ctx, int idx, float amount) {
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
@@ -323,6 +446,34 @@ void addCarrionAndFertility(BehaviorContext& ctx, int idx, float carrion, float 
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
 }
 
+} // namespace
+
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id, const Simulation& sim) {
+    if (a.genes.socialBias <= 0.0f) return 0.0f;
+    
+    float boost = 0.0f;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            int nx = (x + dx + width) % width;
+            int ny = (y + dy + height) % height;
+            int nIdx = ny * width + nx;
+            
+            const Cell& nCell = grid[nIdx];
+            if (nCell.animal.alive && nCell.animal.id != a.id && nCell.animal.id != skip_id) {
+                if (nCell.animal.species_signature == a.species_signature && nCell.animal.genes.socialBias > 0.0f) {
+                    float ally_power = nCell.animal.genes.power * nCell.animal.actual_size;
+                    float synergy = nCell.animal.genes.socialBias * (1.0f + nCell.animal.genes.altruism) * sim.config.coop_mult;
+                    boost += ally_power * synergy;
+                }
+            }
+        }
+    }
+    return boost;
+}
+
+namespace {
+
 void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& moved, bool& attacker_survived, bool& ultimate_moved, int& ultimate_nIdx) {
     Animal prey = ctx.currentGrid[nIdx].animal;
     
@@ -333,18 +484,25 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         return;
     }
     
+    int prey_x = nIdx % ctx.width;
+    int prey_y = nIdx / ctx.width;
+    
+    // Вычисляем непрерывный стадный буст для атаки и обороны
+    float att_boost = getCooperationBoost(ctx.animal, ctx.x, ctx.y, ctx.width, ctx.height, ctx.currentGrid, prey.id, ctx.sim);
+    float def_boost = getCooperationBoost(prey, prey_x, prey_y, ctx.width, ctx.height, ctx.currentGrid, ctx.animal.id, ctx.sim);
+    
     float prey_sight_eff = prey.genes.sight * (1.0f - ctx.veg_shadow);
     float detect_prob = std::max(prey_sight_eff, prey.genes.smell);
     
-    float dmg_att = ctx.animal.genes.power * ctx.animal.genes.size;
-    float dmg_def = 0.0f;
+    float dmg_att = ctx.animal.genes.power * ctx.animal.actual_size + att_boost;
+    float dmg_def = def_boost;
     
     if (getRandFloat(ctx.rng) < detect_prob && getRandFloat(ctx.rng) > prey.genes.impulsivity) {
-        dmg_def = prey.genes.power * prey.genes.size;
+        dmg_def += prey.genes.power * prey.actual_size;
     }
     
-    bool prey_dead = dmg_att > prey.genes.size * 0.8f;
-    bool att_dead = dmg_def > ctx.animal.genes.size * 0.8f;
+    bool prey_dead = dmg_att > prey.actual_size * 0.8f;
+    bool att_dead = dmg_def > ctx.animal.actual_size * 0.8f;
     moved = true;
     
     if (prey_dead && !att_dead) {
@@ -353,6 +511,19 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
         curr_y = nIdx / ctx.width;
         ultimate_nIdx = nIdx;
         ultimate_moved = true;
+        
+        while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
+        if (!ctx.nextGrid[nIdx].animal.alive) {
+            ctx.nextGrid[nIdx].animal = prey;
+            ctx.nextGrid[nIdx].animal.alive = false;
+            ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        }
+        ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+        
+        if (prey.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        }
+        
         addCarrion(ctx, nIdx, prey.energy * 0.2f);
         if (ctx.animalKilled) {
             ctx.animalKilled[nIdx].store(true, std::memory_order_relaxed);
@@ -360,10 +531,47 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
     } else if (!prey_dead && att_dead) {
         attacker_survived = false;
         int deathIdx = curr_y * ctx.width + curr_x;
+        
+        while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
+        if (!ctx.nextGrid[deathIdx].animal.alive) {
+            ctx.nextGrid[deathIdx].animal = ctx.animal;
+            ctx.nextGrid[deathIdx].animal.alive = false;
+            ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        }
+        ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+        
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
+        }
+        
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, ctx.animal.energy * 0.2f);
     } else if (prey_dead && att_dead) {
         attacker_survived = false;
         int deathIdx = curr_y * ctx.width + curr_x;
+        
+        while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
+        if (!ctx.nextGrid[deathIdx].animal.alive) {
+            ctx.nextGrid[deathIdx].animal = ctx.animal;
+            ctx.nextGrid[deathIdx].animal.alive = false;
+            ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::COMBAT;
+        }
+        ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+        
+        while (ctx.nextGrid[nIdx].lock.test_and_set(std::memory_order_acquire));
+        if (!ctx.nextGrid[nIdx].animal.alive) {
+            ctx.nextGrid[nIdx].animal = prey;
+            ctx.nextGrid[nIdx].animal.alive = false;
+            ctx.nextGrid[nIdx].animal.death_reason = DeathReason::COMBAT;
+        }
+        ctx.nextGrid[nIdx].lock.clear(std::memory_order_release);
+        
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::COMBAT, curr_x, curr_y, ctx.animal.energy);
+        }
+        if (prey.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(prey.id, DeathReason::COMBAT, nIdx % ctx.width, nIdx / ctx.width, prey.energy);
+        }
+        
         addCarrionAndFertility(ctx, deathIdx, ctx.animal.energy * 0.8f, 0.0f);
         addCarrionAndFertility(ctx, nIdx, prey.energy * 0.8f, 0.0f);
         if (ctx.animalKilled) {
@@ -374,33 +582,58 @@ void handleCombat(BehaviorContext& ctx, int nIdx, int curr_x, int curr_y, bool& 
     }
 }
 
-void writeToBackupCell(BehaviorContext& ctx, int idx) {
+bool writeToBackupCell(BehaviorContext& ctx, int idx) {
     while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+    bool success = false;
     if (!ctx.nextGrid[idx].animal.alive) {
         ctx.nextGrid[idx].animal = ctx.animal;
+        success = true;
     } else {
         ctx.nextGrid[idx].carrion += ctx.animal.energy * 0.8f;
         ctx.nextGrid[idx].fertility += ctx.animal.energy * 0.2f;
+        
+        // Животное погибает в результате коллизии движения (раздавлено/вытеснено)
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, ctx.x, ctx.y, ctx.animal.energy);
+        }
     }
     ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+    return success;
 }
 
 void finalizeMovementPosition(BehaviorContext& ctx, bool ultimate_moved, int ultimate_nIdx) {
     int orig_idx = ctx.y * ctx.width + ctx.x;
     bool written = false;
+    int final_idx = orig_idx;
     
     if (ultimate_moved) {
         if (!ctx.nextGrid[ultimate_nIdx].lock.test_and_set(std::memory_order_acquire)) {
             if (!ctx.nextGrid[ultimate_nIdx].animal.alive) {
                 ctx.nextGrid[ultimate_nIdx].animal = ctx.animal;
                 written = true;
+                final_idx = ultimate_nIdx;
             }
             ctx.nextGrid[ultimate_nIdx].lock.clear(std::memory_order_release);
         }
     }
     
+    bool survived = true;
     if (!written) {
-        writeToBackupCell(ctx, orig_idx);
+        survived = writeToBackupCell(ctx, orig_idx);
+        final_idx = orig_idx;
+    }
+    
+    // Синхронно обновляем данные особи в трекере династии, только если оно выжило
+    if (survived && ctx.animal.is_tracked) {
+        ctx.sim.dynasty_tracker.handleMove(
+            ctx.animal.id, 
+            final_idx % ctx.width, 
+            final_idx / ctx.width, 
+            ctx.animal.age, 
+            ctx.animal.energy, 
+            ctx.animal.actual_size, 
+            ctx.animal.max_age
+        );
     }
 }
 
@@ -412,18 +645,38 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
     
     MovementTarget target = selectMoveDirection(ctx, ate);
     if (target.dx != 0 || target.dy != 0) {
-        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed);
+        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed, ctx.sim);
         if (ctx.animal.energy <= 0) {
             attacker_survived = false;
             int deathIdx = curr_y * ctx.width + curr_x;
-            float biomass_energy = ctx.animal.genes.size * 0.5f;
+            
+            while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
+            if (!ctx.nextGrid[deathIdx].animal.alive) {
+                ctx.nextGrid[deathIdx].animal = ctx.animal;
+                ctx.nextGrid[deathIdx].animal.alive = false;
+                ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
+            }
+            ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+            
+            if (ctx.animal.is_tracked) {
+                ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, curr_x, curr_y, ctx.animal.energy);
+            }
+
+            float biomass_energy = ctx.animal.actual_size * 0.5f;
             addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
         } else {
             int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
             bool moved = false;
             
-            if (ctx.animal.genes.dietBias > 0.0f && ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
-                handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+            if (ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
+                // Только хищники (dietBias >= 0.5) могут наступать на чужие занятые клетки, инициируя бой за них!
+                if (ctx.animal.genes.dietBias >= 0.5f) {
+                    handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+                } else {
+                    // Травоядные не могут наступать на занятые клетки - движение отменяется, остаемся на месте!
+                    ultimate_nIdx = curr_y * ctx.width + curr_x;
+                    ultimate_moved = false;
+                }
             } else {
                 curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
                 curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
@@ -431,8 +684,8 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
                 ultimate_moved = true;
             }
             
-            if (ctx.animal.energy >= ctx.animal.genes.size * 10.0f) {
-                ctx.animal.energy = ctx.animal.genes.size * 10.0f;
+            if (ctx.animal.energy >= ctx.animal.actual_size * 10.0f) {
+                ctx.animal.energy = ctx.animal.actual_size * 10.0f;
             }
         }
     }
@@ -443,10 +696,29 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
 }
 
 void processAnimalLifecycle(BehaviorContext& ctx) {
-    float maxEnergy = ctx.animal.genes.size * 10.0f;
     processMetabolism(ctx);
+    
+    float maxEnergy = ctx.animal.actual_size * 10.0f;
 
-    if (isDead(ctx.animal, static_cast<int>(ctx.base_max_age))) {
+    if (isDead(ctx.animal)) {
+        if (ctx.animal.age >= ctx.animal.max_age) {
+            ctx.animal.death_reason = DeathReason::OLD_AGE;
+        } else {
+            ctx.animal.death_reason = DeathReason::STARVATION;
+        }
+        
+        int idx = ctx.y * ctx.width + ctx.x;
+        while (ctx.nextGrid[idx].lock.test_and_set(std::memory_order_acquire));
+        if (!ctx.nextGrid[idx].animal.alive) {
+            ctx.nextGrid[idx].animal = ctx.animal;
+            ctx.nextGrid[idx].animal.alive = false;
+        }
+        ctx.nextGrid[idx].lock.clear(std::memory_order_release);
+        
+        if (ctx.animal.is_tracked) {
+            ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, ctx.animal.death_reason, ctx.x, ctx.y, ctx.animal.energy);
+        }
+        
         handleDeath(ctx, maxEnergy);
         return;
     }
@@ -475,31 +747,10 @@ void mutatePlantGenes(Genes& childGenes, std::mt19937& rng, float mutation_step,
 } // namespace
 
 Simulation::Simulation(const std::string& configFile) {
-    std::ifstream f(configFile);
-    nlohmann::json config;
-    if (f.is_open()) {
-        config = nlohmann::json::parse(f);
-    }
+    config.loadFromFile(configFile);
 
-    width = config.value("grid_width", 256);
-    height = config.value("grid_height", 256);
-    sunlight_base = config.value("sunlight_base", 1.5f);
-    min_sunlight = config.value("min_sunlight", 0.5f);
-    max_sunlight = config.value("max_sunlight", 2.5f);
-    seasons_enabled = config.value("seasons_enabled", false);
-    seasons_period = config.value("seasons_period", 1000);
-    fertility_decay = config.value("fertility_decay", 0.001f);
-    mutation_step = config.value("mutation_step", 0.1f);
-    replace_factor = config.value("replace_factor", 0.1f);
-    initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
-    maxAge = config.value("base_max_age", 250);
-
-    record_interval = config.value("record_interval", 500);
-    records_dir = config.value("records_dir", "records");
-    saves_dir = config.value("saves_dir", "saves");
-
-    int numAnimals = config.value("initial_animals", 1000);
-    int numPlants = config.value("initial_plants", 5000);
+    width = config.grid_width;
+    height = config.grid_height;
 
     gridA.resize(width * height);
     gridB.resize(width * height);
@@ -520,20 +771,23 @@ Simulation::Simulation(const std::string& configFile) {
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
     session_id = ss.str();
 
-    fs::create_directories(records_dir + "/" + session_id);
+    fs::create_directories(config.records_dir + "/" + session_id);
+    
+    // --- Сохраняем копию config.json в папку сессии! ---
+    config.saveToFile(config.records_dir + "/" + session_id + "/config.json");
 
-    addPlants(numPlants);
-    addAnimals(numAnimals);
+    addPlants(config.initial_plants);
+    addAnimals(config.initial_animals);
 }
 
 Simulation::~Simulation() {
-    std::string save_path = saves_dir + "/save_" + session_id + "_tick" + std::to_string(tick) + ".bin";
+    std::string save_path = config.saves_dir + "/save_" + session_id + "_tick" + std::to_string(tick) + ".bin";
     saveSnapshot(save_path);
 }
 
 void Simulation::ensureDirectoriesExist() {
-    fs::create_directories(records_dir);
-    fs::create_directories(saves_dir);
+    fs::create_directories(config.records_dir);
+    fs::create_directories(config.saves_dir);
 }
 
 void Simulation::addAnimals(int count) {
@@ -543,10 +797,9 @@ void Simulation::addAnimals(int count) {
         if (!(*currentGrid)[idx].animal.alive) {
             Animal a;
             a.alive = true;
-            a.id = rng();
-            a.energy = a.genes.size * 10.0f * 0.5f;
+            a.id = next_animal_id.fetch_add(1, std::memory_order_relaxed);
             float rand_val = (float)(rng() % 100) / 100.0f;
-            if (rand_val < initial_herbivore_ratio) {
+            if (rand_val < config.initial_herbivore_ratio) {
                 a.genes.dietBias = (float)(rng() % 30) / 100.0f;
             }
             else {
@@ -554,11 +807,21 @@ void Simulation::addAnimals(int count) {
             }
             a.genes.socialBias = (float)(rng() % 200) / 100.0f - 1.0f;
             a.genes.altruism = (float)(rng() % 100) / 100.0f;
+            
+            a.maturation_age = static_cast<int>(a.genes.size * config.maturation_mult) + config.maturation_add;
+            a.age = a.maturation_age;
+            a.actual_size = a.genes.size;
+            a.energy = a.actual_size * 10.0f * 0.5f;
+            
+            float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (config.base_max_age * 0.5f);
+            a.max_age = config.base_max_age + static_cast<int>(a.genes.size * a.genes.size * config.lifespan_mult) + static_cast<int>(rand_bonus);
+            
             a.species_signature = calculateSpeciesSignature(a.genes);
             (*currentGrid)[idx].animal = a;
-        }
-    }
-}
+            cumulative_animal_count++;
+            }
+            }
+            }
 
 void Simulation::addPlants(int count) {
     std::mt19937 rng(std::random_device{}());
@@ -581,11 +844,11 @@ void Simulation::addPlants(int count) {
 }
 
 void Simulation::update() {
-    if (seasons_enabled && seasons_period > 0) {
-        float range = max_sunlight - min_sunlight;
-        float mid = min_sunlight + range * 0.5f;
-        float angle = 2.0f * 3.14159265f * (float)tick / (float)seasons_period;
-        sunlight_base = mid + (range * 0.5f) * std::sin(angle);
+    if (config.seasons_enabled && config.seasons_period > 0) {
+        float range = config.max_sunlight - config.min_sunlight;
+        float mid = config.min_sunlight + range * 0.5f;
+        float angle = 2.0f * 3.14159265f * (float)tick / (float)config.seasons_period;
+        config.sunlight_base = mid + (range * 0.5f) * std::sin(angle);
     }
 
     std::for_each(std::execution::par_unseq, chunkIndices.begin(), chunkIndices.end(), [&](int chunkIdx) {
@@ -616,7 +879,7 @@ void Simulation::update() {
                 (*nextGrid)[idx].plant_count = 0;
                 (*nextGrid)[idx].plant_energy = 0.0f;
                 (*nextGrid)[idx].animal.alive = false;
-                (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - fertility_decay);
+                (*nextGrid)[idx].fertility = (*currentGrid)[idx].fertility * (1.0f - config.fertility_decay);
                 (*nextGrid)[idx].carrion = (*currentGrid)[idx].carrion * 0.99f;
                 (*nextGrid)[idx].fertility += (*currentGrid)[idx].carrion * 0.01f;
                 (*nextGrid)[idx].lock.clear();
@@ -646,6 +909,10 @@ void Simulation::update() {
                     if (orig != -1 && animalKilled[orig].load(std::memory_order_relaxed)) {
                         float energy = (*nextGrid)[idx].animal.energy;
                         (*nextGrid)[idx].animal.alive = false;
+                        (*nextGrid)[idx].animal.death_reason = DeathReason::COMBAT;
+                        if ((*nextGrid)[idx].animal.is_tracked) {
+                            dynasty_tracker.handleDeath((*nextGrid)[idx].animal.id, DeathReason::COMBAT, idx % width, idx / width, energy);
+                        }
                         (*nextGrid)[idx].carrion += energy * 0.8f;
                         (*nextGrid)[idx].fertility += energy * 0.2f;
                     }
@@ -657,8 +924,8 @@ void Simulation::update() {
     std::swap(currentGrid, nextGrid);
     tick++;
 
-    if (record_interval > 0 && tick % record_interval == 0) {
-        std::string frame_path = records_dir + "/" + session_id + "/frame_" + std::to_string(tick) + ".bin";
+    if (config.record_interval > 0 && tick % config.record_interval == 0) {
+        std::string frame_path = config.records_dir + "/" + session_id + "/frame_" + std::to_string(tick) + ".bin";
         saveSnapshot(frame_path);
     }
 }
@@ -671,9 +938,12 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
     Genes new_genes = cCell.plant_genes;
     float pMaxEnergyPerPlant = new_genes.size * 10.0f;
 
-    // 1. Рост растений
-    float plant_shadow = std::min(0.95f, (new_count * new_genes.size) / 300.0f);
-    float growth = sunlight_base * (1.0f + cCell.fertility * 0.05f) * new_genes.power * (1.0f - plant_shadow) * new_count;
+    // 1. Рост растений (Нелинейное солнце и закон экспоненциального затенения Бугера)
+    float sum_plant_size = new_count * new_genes.size;
+    float light_fraction = std::exp(-sum_plant_size * 0.015f); // Закон Бугера — Ламберта — Бера
+    float sun_eff = config.sunlight_base * config.sunlight_base;            // Квадратичная эффективность солнца
+    
+    float growth = sun_eff * (1.0f + cCell.fertility * 0.05f) * new_genes.power * light_fraction * new_count;
     float metabolic_loss = new_count * new_genes.size * 0.08f;
     
     float new_energy = cCell.plant_energy + growth - metabolic_loss;
@@ -699,13 +969,13 @@ void Simulation::processPlantsFlat(int idx, int x, int y, std::mt19937& rng) {
         if ((*nextGrid)[nIdx].plant_count < 255) {
             if ((*nextGrid)[nIdx].plant_count == 0) {
                 Genes child_genes = new_genes;
-                mutatePlantGenes(child_genes, rng, mutation_step, replace_factor);
+                mutatePlantGenes(child_genes, rng, config.mutation_step, config.replace_factor);
                 (*nextGrid)[nIdx].plant_genes = child_genes;
                 (*nextGrid)[nIdx].plant_count = 1;
                 (*nextGrid)[nIdx].plant_energy = seed_cost;
             } else {
                 Genes child_genes = new_genes;
-                mutatePlantGenes(child_genes, rng, mutation_step, replace_factor);
+                mutatePlantGenes(child_genes, rng, config.mutation_step, config.replace_factor);
                 
                 int oldCount = (*nextGrid)[nIdx].plant_count;
                 for (int i = 0; i < static_cast<int>(GeneId::Count); ++i) {
@@ -783,7 +1053,7 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
 
     float sum_plant_size = cCell.plant_count * cCell.plant_genes.size;
     float veg_shadow = std::min(0.90f, sum_plant_size / 100.0f);
-    float plant_shadow = std::min(0.95f, sum_plant_size / 300.0f);
+    float plant_shadow = 1.0f - std::exp(-sum_plant_size * 0.015f);
 
     bool animal_active = cCell.animal.alive;
     if (animal_active && animalKilled && animalKilled[idx].load(std::memory_order_relaxed)) {
@@ -792,10 +1062,11 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
 
     if (animal_active) {
         BehaviorContext ctx {
+            *this,
             cCell.animal, x, y, width, height,
             *currentGrid, *nextGrid, rng,
-            sunlight_base, fertility_decay, mutation_step, replace_factor,
-            static_cast<float>(maxAge), veg_shadow, plant_shadow,
+            config.sunlight_base, config.fertility_decay, config.mutation_step, config.replace_factor,
+            static_cast<float>(config.base_max_age), veg_shadow, plant_shadow,
             animalKilled
         };
 
@@ -805,17 +1076,23 @@ void Simulation::processCell(int x, int y, std::mt19937& rng, std::atomic<bool>*
     processPlantsFlat(idx, x, y, rng);
 }
 
+const uint32_t SNAPSHOT_MAGIC = 0x414C4946; // "ALIF" (Art Life)
+const uint32_t SNAPSHOT_VERSION = 3; // версия формата с онтогенезом, макс возрастом и сквозным ID
+
 void Simulation::saveSnapshot(const std::string& filepath) {
     std::ofstream out(filepath, std::ios::binary);
     if (!out) return;
 
+    // Пишем магию и версию
+    out.write(reinterpret_cast<const char*>(&SNAPSHOT_MAGIC), sizeof(SNAPSHOT_MAGIC));
+    out.write(reinterpret_cast<const char*>(&SNAPSHOT_VERSION), sizeof(SNAPSHOT_VERSION));
+
     out.write(reinterpret_cast<const char*>(&tick), sizeof(tick));
     out.write(reinterpret_cast<const char*>(&width), sizeof(width));
     out.write(reinterpret_cast<const char*>(&height), sizeof(height));
-    out.write(reinterpret_cast<const char*>(&seasons_enabled), sizeof(seasons_enabled));
-    out.write(reinterpret_cast<const char*>(&seasons_period), sizeof(seasons_period));
-    out.write(reinterpret_cast<const char*>(&min_sunlight), sizeof(min_sunlight));
-    out.write(reinterpret_cast<const char*>(&max_sunlight), sizeof(max_sunlight));
+    
+    uint32_t next_id_val = next_animal_id.load();
+    out.write(reinterpret_cast<const char*>(&next_id_val), sizeof(next_id_val));
 
     for (const auto& cell : *currentGrid) {
         out.write(reinterpret_cast<const char*>(&cell.animal), sizeof(Animal));
@@ -825,22 +1102,48 @@ void Simulation::saveSnapshot(const std::string& filepath) {
         out.write(reinterpret_cast<const char*>(&cell.fertility), sizeof(float));
         out.write(reinterpret_cast<const char*>(&cell.carrion), sizeof(float));
     }
+    
+    // Пишем сопутствующий json конфиг!
+    config.saveToFile(filepath + ".json");
 }
 
 bool Simulation::loadSnapshot(const std::string& filepath) {
+    // Сначала читаем сопутствующий json конфиг!
+    if (!config.loadFromFile(filepath + ".json")) {
+        return false;
+    }
+
     std::ifstream in(filepath, std::ios::binary);
     if (!in) return false;
+
+    // Проверяем магию и версию
+    uint32_t r_magic = 0;
+    uint32_t r_version = 0;
+    in.read(reinterpret_cast<char*>(&r_magic), sizeof(r_magic));
+    in.read(reinterpret_cast<char*>(&r_version), sizeof(r_version));
+
+    if (r_magic != SNAPSHOT_MAGIC || r_version != SNAPSHOT_VERSION) {
+        return false;
+    }
 
     int r_tick, r_w, r_h;
     in.read(reinterpret_cast<char*>(&r_tick), sizeof(r_tick));
     in.read(reinterpret_cast<char*>(&r_w), sizeof(r_w));
     in.read(reinterpret_cast<char*>(&r_h), sizeof(r_h));
-    in.read(reinterpret_cast<char*>(&seasons_enabled), sizeof(seasons_enabled));
-    in.read(reinterpret_cast<char*>(&seasons_period), sizeof(seasons_period));
-    in.read(reinterpret_cast<char*>(&min_sunlight), sizeof(min_sunlight));
-    in.read(reinterpret_cast<char*>(&max_sunlight), sizeof(max_sunlight));
+    
+    uint32_t next_id_val = 1;
+    in.read(reinterpret_cast<char*>(&next_id_val), sizeof(next_id_val));
+    next_animal_id.store(next_id_val);
+    dynasty_tracker.clear();
 
-    if (r_w != width || r_h != height) return false;
+    if (r_w != width || r_h != height) {
+        width = r_w;
+        height = r_h;
+        gridA.resize(width * height);
+        gridB.resize(width * height);
+        cellIndices.resize(width * height);
+        std::iota(cellIndices.begin(), cellIndices.end(), 0);
+    }
 
     tick = r_tick;
     for (auto& cell : *currentGrid) {
@@ -857,7 +1160,7 @@ bool Simulation::loadSnapshot(const std::string& filepath) {
     std::stringstream ss;
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
     session_id = ss.str() + "_continued";
-    fs::create_directories(records_dir + "/" + session_id);
+    fs::create_directories(config.records_dir + "/" + session_id);
 
     return true;
 }
@@ -901,36 +1204,93 @@ std::map<std::string, GeneStats> Simulation::getGeneStatistics() const {
 }
 
 void Simulation::restart(const std::string& configFile) {
-    std::ifstream f(configFile);
-    nlohmann::json config;
-    if (f.is_open()) config = nlohmann::json::parse(f);
+    config.loadFromFile(configFile);
 
-    sunlight_base = config.value("sunlight_base", 1.5f);
-    min_sunlight = config.value("min_sunlight", 0.5f);
-    max_sunlight = config.value("max_sunlight", 2.5f);
-    seasons_enabled = config.value("seasons_enabled", false);
-    seasons_period = config.value("seasons_period", 1000);
-    fertility_decay = config.value("fertility_decay", 0.001f);
-    mutation_step = config.value("mutation_step", 0.1f);
-    replace_factor = config.value("replace_factor", 0.1f);
-    initial_herbivore_ratio = config.value("initial_herbivore_ratio", 0.5f);
+    width = config.grid_width;
+    height = config.grid_height;
 
-    int numAnimals = config.value("initial_animals", 1000);
-    int numPlants = config.value("initial_plants", 5000);
+    int numAnimals = config.initial_animals;
+    int numPlants = config.initial_plants;
 
     tick = 0;
     std::fill(currentGrid->begin(), currentGrid->end(), Cell());
     std::fill(nextGrid->begin(), nextGrid->end(), Cell());
+    dynasty_tracker.clear();
 
     auto now = std::chrono::system_clock::now();
     auto in_time_t = std::chrono::system_clock::to_time_t(now);
     std::stringstream ss;
     ss << std::put_time(std::localtime(&in_time_t), "%Y%m%d_%H%M%S");
-    session_id = ss.str() + "_restarted";
-    std::filesystem::create_directories(records_dir + "/" + session_id);
+    session_id = ss.str();
+
+    fs::create_directories(config.records_dir + "/" + session_id);
+    
+    // --- Сохраняем копию config.json в папку сессии! ---
+    config.saveToFile(config.records_dir + "/" + session_id + "/config.json");
 
     addPlants(numPlants);
     addAnimals(numAnimals);
+}
+
+void Simulation::setTrackedPatriarch(uint32_t id, int x, int y) {
+    if (id == 0) {
+        dynasty_tracker.clear();
+        for (auto& cell : *currentGrid) {
+            cell.animal.is_tracked = false;
+        }
+        return;
+    }
+
+    dynasty_tracker.clear();
+    
+    // Рекурсивно находим всех существующих на карте потомков патриарха
+    std::unordered_set<uint32_t> tracked_ids;
+    tracked_ids.insert(id);
+    
+    bool added = true;
+    while (added) {
+        added = false;
+        for (const auto& cell : *currentGrid) {
+            if (cell.animal.alive) {
+                if (tracked_ids.find(cell.animal.id) == tracked_ids.end()) {
+                    if (cell.animal.parent_id != 0 && tracked_ids.find(cell.animal.parent_id) != tracked_ids.end()) {
+                        tracked_ids.insert(cell.animal.id);
+                        added = true;
+                    }
+                }
+            }
+        }
+    }
+    
+    Animal patriarch;
+    bool patriarch_found = false;
+    for (int i = 0; i < (int)currentGrid->size(); ++i) {
+        auto& cell = (*currentGrid)[i];
+        if (cell.animal.alive) {
+            if (tracked_ids.find(cell.animal.id) != tracked_ids.end()) {
+                cell.animal.is_tracked = true;
+                if (cell.animal.id == id) {
+                    patriarch = cell.animal;
+                    patriarch_found = true;
+                    dynasty_tracker.setPatriarch(id, patriarch, tick, i % width, i / width);
+                }
+            } else {
+                cell.animal.is_tracked = false;
+            }
+        } else {
+            cell.animal.is_tracked = false;
+        }
+    }
+    
+    // Регистрируем обнаруженных потомков в истории
+    if (patriarch_found) {
+        for (int i = 0; i < (int)currentGrid->size(); ++i) {
+            auto& cell = (*currentGrid)[i];
+            if (cell.animal.alive && cell.animal.is_tracked && cell.animal.id != id) {
+                dynasty_tracker.handleBirth(cell.animal, cell.animal.birth_tick, i % width, i / width);
+            }
+        }
+    }
 }
 
 void Simulation::removeAnimals(int count) {
@@ -941,7 +1301,14 @@ void Simulation::removeAnimals(int count) {
     }
     std::shuffle(alive_indices.begin(), alive_indices.end(), rng);
     int to_remove = std::min(count, (int)alive_indices.size());
-    for (int i = 0; i < to_remove; ++i) (*currentGrid)[alive_indices[i]].animal.alive = false;
+    for (int i = 0; i < to_remove; ++i) {
+        int idx = alive_indices[i];
+        (*currentGrid)[idx].animal.alive = false;
+        (*currentGrid)[idx].animal.death_reason = DeathReason::STARVATION;
+        if ((*currentGrid)[idx].animal.is_tracked) {
+            dynasty_tracker.handleDeath((*currentGrid)[idx].animal.id, DeathReason::STARVATION, idx % width, idx / width, 0.0f);
+        }
+    }
 }
 
 void Simulation::removePlants(int count) {

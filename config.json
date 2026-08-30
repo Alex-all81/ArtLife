@@ -1,10 +1,36 @@
 {
-  "grid_width": 256,
-  "grid_height": 256,
-  "initial_animals": 1000,
-  "initial_plants": 5000,
-  "sunlight_base": 1.5,
-  "fertility_decay": 0.001,
-  "mutation_step": 0.1,
-  "replace_factor": 0.1
+	"grid_width": 500,
+  "grid_height": 500,
+  "initial_animals": 50,
+  "initial_plants": 100,
+  "initial_herbivore_ratio": 0.25,
+  
+  "fertility_decay": 0.0001,
+  
+  "mutation_step": 0.9,
+  "replace_factor": 0.2, 
+
+  "sunlight_base": 0.8,
+  "seasons_enabled": false,
+  "seasons_period": 1000,
+  "min_sunlight": 0.5,
+  "max_sunlight": 2.5,
+  
+  "base_max_age": 250,
+  "maturation_mult": 12.0,
+  "maturation_add": 10.0,
+  "lifespan_mult": 5.0,
+  
+  "coop_mult": 0.3,
+  "altruism_threshold": 0.1,
+  "altruism_parent_threshold": 0.6,
+  "altruism_parent_reserve": 0.5,
+  "altruism_transfer_mult": 0.3,
+  "altruism_target_threshold": 0.5,
+  "child_eff_boost": 0.5,
+  "drag_mult": 2.5
+  
+  "record_interval": 5000,
+  "records_dir": "records",
+  "saves_dir": "saves"  
 }

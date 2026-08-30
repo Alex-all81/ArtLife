@@ -1,9 +1,13 @@
 #pragma once
 #include "Agent.h"
+#include "WorldConfig.h"
+#include "DynastyTracker.h"
 #include <vector>
 #include <string>
 #include <random>
 #include <map>
+#include <mutex>
+#include <utility>
 
 // Структура для хранения статистики популяции (для GUI)
 struct GeneStats {
@@ -24,20 +28,15 @@ public:
     int getHeight() const { return height; }
     int getTick() const { return tick; }
     
-    float sunlight_base;
-    float min_sunlight = 0.5f;
-    float max_sunlight = 2.5f;
-    bool seasons_enabled = false;
-    int seasons_period = 1000;
-    float fertility_decay;
-    float mutation_step;
-    float replace_factor;
-    float initial_herbivore_ratio;
-    int maxAge{250};
+    std::atomic<uint64_t> cumulative_animal_count{0};
+    std::atomic<uint32_t> next_animal_id{1};
     
-    int record_interval;
-    std::string records_dir;
-    std::string saves_dir;
+    // --- Потокобезопасный трекер династии особи ---
+    DynastyTracker dynasty_tracker;
+    void setTrackedPatriarch(uint32_t id, int x, int y);
+    
+    // --- Конфигурация мира ---
+    WorldConfig config;
     
     void addAnimals(int count);
     void addPlants(int count);
@@ -70,3 +69,7 @@ private:
     void processPlantsFlat(int idx, int x, int y, std::mt19937& rng);
     void ensureDirectoriesExist();
 };
+
+float getMetabolicRate(const Animal& a);
+void deductMoveEnergy(Animal& a, float speed, const Simulation& sim);
+float getCooperationBoost(const Animal& a, int x, int y, int width, int height, const std::vector<Cell>& grid, int skip_id, const Simulation& sim);

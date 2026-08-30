@@ -14,7 +14,8 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     
-    window = SDL_CreateWindow("ALife Sim v2.0", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1400, 800, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+    std::string title = "ALife Sim " + SIM_VERSION;
+    window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1400, 800, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     gl_context = SDL_GL_CreateContext(window);
     SDL_GL_SetSwapInterval(1); // 1 = включить VSync (ограничение кадров), 0 = снять лимит
     glewInit();
@@ -31,10 +32,10 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     pixelBuffer.resize(sim.getWidth() * sim.getHeight());
 
-    ui_sunlight = sim.sunlight_base;
-    ui_fertility = sim.fertility_decay;
-    ui_mutation = sim.mutation_step;
-    ui_replace = sim.replace_factor;
+    ui_sunlight = sim.config.sunlight_base;
+    ui_fertility = sim.config.fertility_decay;
+    ui_mutation = sim.config.mutation_step;
+    ui_replace = sim.config.replace_factor;
 
     snapGrid = simulation.getGrid();
     initViewHandlers();
@@ -81,8 +82,9 @@ void GUI::initViewHandlers() {
                 float val = std::pow(static_cast<float>(cell.plant_count) / 255.0f, 0.4f);
                 return 0xFF000000 | (static_cast<uint8_t>(val * 255.0f) << 8);
             } else {
-                int fertility_val = static_cast<int>(cell.fertility * 50.0f);
-                uint8_t f = static_cast<uint8_t>(std::min(255, fertility_val));
+                // Выводим фертильность напрямую без умножения на 50, чтобы шкала Classic соответствовала тепловой карте и околонулевая фертильность была тёмной
+                int fertility_val = static_cast<int>(cell.fertility);
+                uint8_t f = static_cast<uint8_t>(std::clamp(fertility_val, 0, 255));
                 return 0xFF000000 | (f << 16) | (f << 8) | f;
             }
         };
@@ -184,9 +186,9 @@ void GUI::initViewHandlers() {
 
     // 6. VIEW_HEATMAP_AGE
     addHeatmap("Heatmap: Age", "0%", "100%", 100.0f,
-        [](const Cell& cell, const Simulation& sim) {
+        [](const Cell& cell, const Simulation&) {
             if (!cell.animal.alive) return -1.0f;
-            return cell.animal.age / (sim.maxAge + cell.animal.genes.size * 20.0f);
+            return (float)cell.animal.age / (float)cell.animal.max_age;
         },
         [](float val) { ImGui::Text("Value: %.1f %%", val * 100.0f); }
     );
@@ -545,6 +547,8 @@ void GUI::drawLegend() {
             if (isHighlighting) {
                 if (currentViewMode == VIEW_PLANTS_ONLY) {
                     ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of plant cells", currentHighlightPercentage);
+                } else if (currentViewMode == VIEW_HEATMAP_FERTILITY) {
+                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of landscape", currentHighlightPercentage);
                 } else {
                     ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Highlighted: %.3f%% of animals", currentHighlightPercentage);
                 }
@@ -684,10 +688,10 @@ void GUI::renderFileMenu() {
             actionQueue.push([this]() {
                 simulation.restart("config.json");
                 // Обновляем UI-переменные из потока ядра
-                ui_sunlight = simulation.sunlight_base;
-                ui_fertility = simulation.fertility_decay;
-                ui_mutation = simulation.mutation_step;
-                ui_replace = simulation.replace_factor;
+                ui_sunlight = simulation.config.sunlight_base;
+                ui_fertility = simulation.config.fertility_decay;
+                ui_mutation = simulation.config.mutation_step;
+                ui_replace = simulation.config.replace_factor;
             });
         }
         historyTicks.clear();
@@ -712,10 +716,10 @@ void GUI::renderFileMenu() {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, path]() {
                 if (simulation.loadSnapshot(path)) {
-                    ui_sunlight = simulation.sunlight_base;
-                    ui_fertility = simulation.fertility_decay;
-                    ui_mutation = simulation.mutation_step;
-                    ui_replace = simulation.replace_factor;
+                    ui_sunlight = simulation.config.sunlight_base;
+                    ui_fertility = simulation.config.fertility_decay;
+                    ui_mutation = simulation.config.mutation_step;
+                    ui_replace = simulation.config.replace_factor;
                 }
             });
         }
@@ -854,6 +858,10 @@ void GUI::renderImGui() {
     currentTick = guiTick;
     const auto& grid = guiGrid;
 
+    if (pixelBuffer.size() != grid.size()) {
+        pixelBuffer.resize(grid.size());
+    }
+
     for (size_t i = 0; i < grid.size(); ++i) {
             bool hasAnimal = grid[i].animal.alive;
             bool hasPlant = grid[i].plant_count > 0;
@@ -912,7 +920,13 @@ void GUI::renderImGui() {
         }
     snapshotRequested = true; 
 	
-    int totalCountForHighlight = (currentViewMode == VIEW_PLANTS_ONLY) ? plantCellsCount : animalCount;
+    int totalCountForHighlight = animalCount;
+    if (currentViewMode == VIEW_PLANTS_ONLY) {
+        totalCountForHighlight = plantCellsCount;
+    } else if (currentViewMode == VIEW_HEATMAP_FERTILITY) {
+        totalCountForHighlight = static_cast<int>(grid.size()); // Считаем процент от общей площади ландшафта
+    }
+    
     if (totalCountForHighlight > 0) {
         currentHighlightPercentage = (static_cast<float>(highlightedCount) / totalCountForHighlight) * 100.0f;
     } else {
@@ -957,6 +971,11 @@ void GUI::renderImGui() {
                 formatWithSeparators(animalCount).c_str(), 
                 formatWithSeparators(plantCellsCount).c_str(), 
                 plantCellsCount > 0 ? (float)plantCount / plantCellsCount : 0.0f);
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::Text("Cumulative Animals (all time): %s", formatWithSeparators(simulation.cumulative_animal_count.load()).c_str());
+        ImGui::EndTooltip();
+    }
     ImGui::Text("Herb: %s | Omni: %s | Carn: %s", 
                 formatWithSeparators(herbCount).c_str(), 
                 formatWithSeparators(omniCount).c_str(), 
@@ -1040,13 +1059,13 @@ void GUI::renderImGui() {
     ImGui::Separator();
     ImGui::Text("Environment Settings:");
     
-    bool ui_seasons_enabled = simulation.seasons_enabled;
-    int ui_seasons_period = simulation.seasons_period;
+    bool ui_seasons_enabled = simulation.config.seasons_enabled;
+    int ui_seasons_period = simulation.config.seasons_period;
     
     if (ImGui::Checkbox("Enable Seasons", &ui_seasons_enabled)) {
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, ui_seasons_enabled]() {
-            simulation.seasons_enabled = ui_seasons_enabled;
+            simulation.config.seasons_enabled = ui_seasons_enabled;
         });
     }
     ImGui::SameLine();
@@ -1054,20 +1073,20 @@ void GUI::renderImGui() {
     if (ImGui::InputInt("Period##seasons", &ui_seasons_period)) {
         int val = std::max(10, ui_seasons_period);
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.seasons_period = val; });
+        actionQueue.push([this, val]() { simulation.config.seasons_period = val; });
     }
     ImGui::PopItemWidth();
 
-    if (simulation.seasons_enabled) {
-        float ui_min_sun = simulation.min_sunlight;
-        float ui_max_sun = simulation.max_sunlight;
-        float ui_curr_sun = simulation.sunlight_base;
+    if (simulation.config.seasons_enabled) {
+        float ui_min_sun = simulation.config.min_sunlight;
+        float ui_max_sun = simulation.config.max_sunlight;
+        float ui_curr_sun = simulation.config.sunlight_base;
         
         if (SliderThreeHandles("Sunlight", &ui_min_sun, &ui_max_sun, ui_curr_sun, 0.1f, 5.0f)) {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, ui_min_sun, ui_max_sun]() {
-                simulation.min_sunlight = ui_min_sun;
-                simulation.max_sunlight = ui_max_sun;
+                simulation.config.min_sunlight = ui_min_sun;
+                simulation.config.max_sunlight = ui_max_sun;
             });
         }
     } else {
@@ -1075,7 +1094,7 @@ void GUI::renderImGui() {
             float val = ui_sunlight;
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, val]() { 
-                simulation.sunlight_base = val; 
+                simulation.config.sunlight_base = val; 
             });
         }
     }
@@ -1083,7 +1102,7 @@ void GUI::renderImGui() {
     if (ImGui::SliderFloat("Fertility Decay", &ui_fertility, 0.0001f, 0.01f, "%.4f")) {
         float val = ui_fertility;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.fertility_decay = val; });
+        actionQueue.push([this, val]() { simulation.config.fertility_decay = val; });
     }
     
     ImGui::Separator();
@@ -1092,33 +1111,78 @@ void GUI::renderImGui() {
     if (ImGui::SliderFloat("Mutation Speed (Step)", &ui_mutation, 0.01f, 1.0f, "%.2f")) {
         float val = ui_mutation;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.mutation_step = val; });
+        actionQueue.push([this, val]() { simulation.config.mutation_step = val; });
     }
     if (ImGui::SliderFloat("Random Replace Factor", &ui_replace, 0.0f, 1.0f, "%.2f")) {
         float val = ui_replace;
         std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([this, val]() { simulation.replace_factor = val; });
+        actionQueue.push([this, val]() { simulation.config.replace_factor = val; });
     }
     ImGui::End();
 
     ImGui::Begin("World View");
     glBindTexture(GL_TEXTURE_2D, gridTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, simulation.getWidth(), simulation.getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelBuffer.data());
-    ImGui::Image((void*)(intptr_t)gridTexture, ImVec2(512, 512));
+    
+    ImVec2 imgMin = ImGui::GetCursorScreenPos();
+    ImVec2 imgSize = ImVec2(512, 512);
+    ImGui::Image((void*)(intptr_t)gridTexture, imgSize);
+    
+    // Рисуем кружок вокруг выбранной особи из династии, если она жива
+    if (selected_dynasty_row_id != 0) {
+        int tx = -1, ty = -1;
+        bool is_alive = false;
+        auto local_history = simulation.dynasty_tracker.getHistorySnapshot();
+        for (const auto& info : local_history) {
+            if (info.id == selected_dynasty_row_id) {
+                tx = info.last_x;
+                ty = info.last_y;
+                is_alive = info.alive;
+                break;
+            }
+        }
+        
+        if (tx != -1 && ty != -1) {
+            float cell_w = imgSize.x / simulation.getWidth();
+            float cell_h = imgSize.y / simulation.getHeight();
+            ImVec2 center(
+                imgMin.x + (tx + 0.5f) * cell_w,
+                imgMin.y + (ty + 0.5f) * cell_h
+            );
+            float radius = std::max(6.0f, cell_w * 2.0f);
+            float pulse = 1.0f + 0.25f * std::sin(ImGui::GetTime() * 8.0f);
+            
+            if (is_alive) {
+                // Живые: пульсирующий голубой кружок
+                ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(0, 255, 255, 255), 16, 2.0f);
+                ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(0, 255, 255, 120));
+            } else {
+                // Мёртвые: пульсирующий красный/оранжевый кружок на месте гибели
+                ImGui::GetWindowDrawList()->AddCircle(center, radius * pulse, IM_COL32(255, 100, 100, 255), 16, 2.0f);
+                ImGui::GetWindowDrawList()->AddCircleFilled(center, radius * 0.3f, IM_COL32(255, 100, 100, 100));
+            }
+        }
+    }
     
     if (ImGui::IsItemHovered()) {
         ImVec2 mousePos = ImGui::GetMousePos();
-        ImVec2 imgMin = ImGui::GetItemRectMin();
-        ImVec2 imgSize = ImGui::GetItemRectSize();
+        ImVec2 hoverMin = ImGui::GetItemRectMin();
+        ImVec2 hoverSize = ImGui::GetItemRectSize();
         
-        int x = static_cast<int>((mousePos.x - imgMin.x) / imgSize.x * simulation.getWidth());
-        int y = static_cast<int>((mousePos.y - imgMin.y) / imgSize.y * simulation.getHeight());
+        int x = static_cast<int>((mousePos.x - hoverMin.x) / hoverSize.x * simulation.getWidth());
+        int y = static_cast<int>((mousePos.y - hoverMin.y) / hoverSize.y * simulation.getHeight());
         
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            has_selected_cell = true;
+            selected_x = x;
+            selected_y = y;
+        }
+
         if (x >= 0 && x < simulation.getWidth() && y >= 0 && y < simulation.getHeight()) {
             const Cell& cell = guiGrid[y * simulation.getWidth() + x];
             
             ImGui::BeginTooltip();
-            ImGui::Text("Cell: [%d, %d]", x, y);
+            ImGui::Text("Cell: [%d, %d] (Click to Select)", x, y);
             ImGui::Separator();
             ImGui::Text("Fertility: %.3f", cell.fertility);
             ImGui::Text("Carrion: %.2f", cell.carrion);
@@ -1133,7 +1197,7 @@ void GUI::renderImGui() {
                 ImGui::Separator();
                 ImGui::Text("Animal ID: %u", cell.animal.id);
                 ImGui::Text("Age: %d", cell.animal.age);
-                ImGui::Text("Energy: %.1f / %.1f", cell.animal.energy, cell.animal.genes.size * 10.0f);
+                ImGui::Text("Energy: %.1f / %.1f", cell.animal.energy, cell.animal.actual_size * 10.0f);
                 ImGui::Text("Diet (0=Herb, 1=Carn): %.2f", cell.animal.genes.dietBias);
                 ImGui::Text("Size: %.2f | Speed: %.2f | Power: %.2f", cell.animal.genes.size, cell.animal.genes.speed, cell.animal.genes.power);
             }
@@ -1141,6 +1205,242 @@ void GUI::renderImGui() {
         }
     }
     ImGui::End();
+
+    // --- Окно свойств выбранной ячейки ---
+    if (has_selected_cell) {
+        ImGui::Begin("Selected Cell Info", &has_selected_cell);
+        ImGui::Text("Coordinates: [%d, %d]", selected_x, selected_y);
+        ImGui::Separator();
+        
+        if (selected_x >= 0 && selected_x < simulation.getWidth() && selected_y >= 0 && selected_y < simulation.getHeight()) {
+            const Cell& cell = guiGrid[selected_y * simulation.getWidth() + selected_x];
+            ImGui::Text("Fertility: %.3f", cell.fertility);
+            ImGui::Text("Carrion: %.2f", cell.carrion);
+            ImGui::Text("Plants: %d", cell.plant_count);
+            if (cell.plant_count > 0) {
+                ImGui::Text(" - Total Plant Energy: %.1f", cell.plant_energy);
+                ImGui::Text(" - Plant Genes Power: %.2f", cell.plant_genes.power);
+                ImGui::Text(" - Plant Genes Size: %.2f", cell.plant_genes.size);
+            }
+            
+            if (cell.animal.alive) {
+                ImGui::Separator();
+                ImGui::Text("Animal ID: %u", cell.animal.id);
+                ImGui::Text("Age: %d / %d", cell.animal.age, cell.animal.max_age);
+                ImGui::Text("Energy: %.1f / %.1f", cell.animal.energy, cell.animal.actual_size * 10.0f);
+                ImGui::Text("Diet (0=Herb, 1=Carn): %.2f", cell.animal.genes.dietBias);
+                ImGui::Text("Size (Gen/Act): %.2f / %.2f", cell.animal.genes.size, cell.animal.actual_size);
+                ImGui::Text("Speed: %.2f | Power: %.2f", cell.animal.genes.speed, cell.animal.genes.power);
+                ImGui::Text("Social: %.2f | Altruism: %.2f", cell.animal.genes.socialBias, cell.animal.genes.altruism);
+                
+                ImGui::Separator();
+                if (ImGui::Button("Track Animal & Offspring")) {
+                    uint32_t aid = cell.animal.id;
+                    int sx = selected_x;
+                    int sy = selected_y;
+                    {
+                        std::lock_guard<std::mutex> lock(actionMutex);
+                        actionQueue.push([this, aid, sx, sy]() {
+                            simulation.setTrackedPatriarch(aid, sx, sy);
+                        });
+                    }
+                    show_tracker_window = true;
+                }
+            } else {
+                ImGui::Separator();
+                ImGui::Text("No animal on this cell.");
+            }
+        }
+        ImGui::End();
+    }
+
+    // --- Окно наблюдения за династией особи ---
+    if (show_tracker_window) {
+        auto tracker_history = simulation.dynasty_tracker.getHistorySnapshot();
+        uint32_t tracked_animal_id = simulation.dynasty_tracker.getPatriarchId();
+        
+        ImGui::Begin("Animal Dynasty Tracker", &show_tracker_window);
+        if (tracked_animal_id == 0 || tracker_history.empty()) {
+            ImGui::Text("No animal is currently tracked.");
+        } else {
+            ImGui::Text("Tracking Dynasty of Patriarch ID: %u (Recursive descendants)", tracked_animal_id);
+            ImGui::SameLine();
+            if (ImGui::Button("Copy Table (TSV)")) {
+                std::stringstream ss;
+                ss << "ID\tParent ID\tBorn (Tick)\tAge\tMax Age\tEnergy\tSize (Gen)\tSize (Act)\tSpeed\tPower\tSight\tSmell\tSocial\tAltruism\tDiet\tClan\tCoords\tStatus\n";
+                for (const auto& info : tracker_history) {
+                    ss << info.id << "\t"
+                       << info.parent_id << "\t"
+                       << info.birth_tick << "\t"
+                       << info.age << "\t"
+                       << info.max_age << "\t"
+                       << info.energy << "\t"
+                       << info.genes.size << "\t"
+                       << info.actual_size << "\t"
+                       << info.genes.speed << "\t"
+                       << info.genes.power << "\t"
+                       << info.genes.sight << "\t"
+                       << info.genes.smell << "\t"
+                       << info.genes.socialBias << "\t"
+                       << info.genes.altruism << "\t"
+                       << info.genes.dietBias << "\t"
+                       << (int)info.species_signature << "\t"
+                       << "[" << info.last_x << ", " << info.last_y << "]\t";
+                    if (info.alive) {
+                        ss << "Alive\n";
+                    } else {
+                        if (info.death_reason == DeathReason::STARVATION) ss << "Exhaustion\n";
+                        else if (info.death_reason == DeathReason::COMBAT) ss << "Killed\n";
+                        else if (info.death_reason == DeathReason::OLD_AGE) ss << "Old Age\n";
+                        else ss << "Dead\n";
+                    }
+                }
+                ImGui::SetClipboardText(ss.str().c_str());
+            }
+            ImGui::Separator();
+            
+            // Задаем высоту таблицы так, чтобы она заполняла все оставшееся пространство окна (ImVec2(0, -1)), делегируя вертикальный скролл внутреннему скроллбару таблицы
+            if (ImGui::BeginTable("DynastyTable", 15, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, -1))) {
+                ImGui::TableSetupColumn("ID");
+                ImGui::TableSetupColumn("Parent ID");
+                ImGui::TableSetupColumn("Born (Tick)");
+                ImGui::TableSetupColumn("Age");
+                ImGui::TableSetupColumn("Energy");
+                ImGui::TableSetupColumn("Size");
+                ImGui::TableSetupColumn("Speed");
+                ImGui::TableSetupColumn("Power");
+                ImGui::TableSetupColumn("Sight");
+                ImGui::TableSetupColumn("Smell");
+                ImGui::TableSetupColumn("Social");
+                ImGui::TableSetupColumn("Altruism");
+                ImGui::TableSetupColumn("Diet");
+                ImGui::TableSetupColumn("Clan");
+                ImGui::TableSetupColumn("Coords (X, Y)");
+                
+                // Замораживаем первую строку (шапку), чтобы она стояла на месте при прокрутке!
+                ImGui::TableSetupScrollFreeze(0, 1);
+                
+                ImGui::TableHeadersRow();
+                
+                for (size_t i = 0; i < tracker_history.size(); ++i) {
+                    const auto& info = tracker_history[i];
+                    ImGui::TableNextRow();
+                    
+                    ImVec4 text_color = ImVec4(0.4f, 1.0f, 0.4f, 1.0f); // Зеленый для живых
+                    if (!info.alive) {
+                        if (info.death_reason == DeathReason::STARVATION) {
+                            text_color = ImVec4(0.6f, 0.6f, 0.6f, 1.0f); // Серый для истощения
+                        } else if (info.death_reason == DeathReason::COMBAT) {
+                            text_color = ImVec4(1.0f, 0.4f, 0.4f, 1.0f); // Красный для убийства в бою
+                        } else if (info.death_reason == DeathReason::OLD_AGE) {
+                            text_color = ImVec4(0.55f, 0.27f, 0.07f, 1.0f); // Темно-коричневый для старости
+                        } else {
+                            text_color = ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
+                        }
+                    }
+                    
+                    // Столбец 1: ID (Сделаем строку выделяемой по клику!)
+                    ImGui::TableSetColumnIndex(0);
+                    bool is_selected = (selected_dynasty_row_id == info.id);
+                    char id_str[64];
+                    sprintf(id_str, "%u##dyn_row_%zu", info.id, i);
+                    if (ImGui::Selectable(id_str, is_selected, ImGuiSelectableFlags_SpanAllColumns)) {
+                        selected_dynasty_row_id = info.id;
+                    }
+                    if (is_selected) {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderActive));
+                    }
+                    
+                    // Столбец 2: Parent ID
+                    ImGui::TableSetColumnIndex(1);
+                    if (info.parent_id != 0) {
+                        ImGui::TextColored(text_color, "%u", info.parent_id);
+                    } else {
+                        ImGui::TextColored(text_color, "Start Spwn");
+                    }
+                    
+                    // Столбец 3: Тик рождения
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextColored(text_color, "%d", info.birth_tick);
+                    
+                    // Столбец 4: Возраст
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextColored(text_color, "%d / %d", info.age, info.max_age);
+                    
+                    // Столбец 5: Энергия (выводим её значение в любом состоянии!)
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::TextColored(text_color, "%.1f", info.energy);
+                    
+                    // Столбец 6: Размер (генетический/фактический)
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::TextColored(text_color, "%.2f / %.2f", info.genes.size, info.actual_size);
+                    
+                    // Столбец 7: Скорость
+                    ImGui::TableSetColumnIndex(6);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.speed);
+                    
+                    // Столбец 8: Сила
+                    ImGui::TableSetColumnIndex(7);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.power);
+                    
+                    // Столбец 9: Зрение
+                    ImGui::TableSetColumnIndex(8);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.sight);
+                    
+                    // Столбец 10: Обоняние
+                    ImGui::TableSetColumnIndex(9);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.smell);
+                    
+                    // Столбец 11: Социальность
+                    ImGui::TableSetColumnIndex(10);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.socialBias);
+                    
+                    // Столбец 12: Альтруизм
+                    ImGui::TableSetColumnIndex(11);
+                    ImGui::TextColored(text_color, "%.2f", info.genes.altruism);
+                    
+                    // Столбец 13: Диета (с цветным кодированием!)
+                    ImGui::TableSetColumnIndex(12);
+                    ImVec4 diet_color = ImVec4(0.0f, 0.8f, 1.0f, 1.0f); // Голубой (травоядный)
+                    const char* diet_label = "Herbivore";
+                    if (info.genes.dietBias > 0.65f) {
+                        diet_color = ImVec4(1.0f, 0.3f, 0.3f, 1.0f); // Красный (хищник)
+                        diet_label = "Carnivore";
+                    } else if (info.genes.dietBias >= 0.35f) {
+                        diet_color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f); // Жёлтый (всеядный)
+                        diet_label = "Omnivore";
+                    }
+                    ImGui::TextColored(diet_color, "%.2f (%s)", info.genes.dietBias, diet_label);
+                    
+                    // Столбец 14: Клан (с цветом клана!)
+                    ImGui::TableSetColumnIndex(13);
+                    float h_hue = (info.species_signature / 32.0f) * 360.0f;
+                    float r_cl, g_cl, b_cl;
+                    ImGui::ColorConvertHSVtoRGB(h_hue / 360.0f, 0.8f, 0.9f, r_cl, g_cl, b_cl);
+                    ImVec4 clan_color = ImVec4(r_cl, g_cl, b_cl, 1.0f);
+                    ImGui::TextColored(clan_color, "Clan #%u", info.species_signature);
+                    
+                    // Столбец 15: Координаты
+                    ImGui::TableSetColumnIndex(14);
+                    if (info.last_x != -1) {
+                        if (info.alive) {
+                            ImGui::TextColored(text_color, "[%d, %d]", info.last_x, info.last_y);
+                        } else {
+                            const char* reason_str = "Dead";
+                            if (info.death_reason == DeathReason::STARVATION) reason_str = "Exhaustion";
+                            else if (info.death_reason == DeathReason::COMBAT) reason_str = "Killed";
+                            else if (info.death_reason == DeathReason::OLD_AGE) reason_str = "Old Age";
+                            ImGui::TextColored(text_color, "[%d, %d] (%s)", info.last_x, info.last_y, reason_str);
+                        }
+                    } else {
+                        ImGui::TextColored(text_color, "N/A");
+                    }
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::End();
+    }
 
     ImGui::Begin("Analytics");
     if (ImPlot::BeginPlot("Population Dynamics", ImVec2(-1, 300), ImPlotFlags_None)) {

@@ -97,14 +97,30 @@ struct Genes {
     }
 };
 
+enum class DeathReason : uint8_t {
+    ALIVE = 0,
+    STARVATION,
+    COMBAT,
+    OLD_AGE
+};
+
 struct Animal {
     uint32_t id = 0;
     Genes genes;
     int age = 0;
     float energy = 10.0f;
     bool alive = false;
+    bool is_tracked = false;
     int orig_idx = -1;
     uint8_t species_signature = 0;
+    float actual_size = 0.1f;
+    int maturation_age = 0;
+    int max_age = 250;
+    uint32_t parent_id = 0;
+    int birth_tick = 0;
+    DeathReason death_reason = DeathReason::ALIVE;
+
+    bool isMature() const { return age >= maturation_age; }
 };
 
 struct Cell {

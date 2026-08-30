@@ -8,6 +8,7 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <unordered_set>
 #include <queue>
 #include <functional>
 #include <chrono>
@@ -167,4 +168,13 @@ private:
     RingBuffer<float> historyOmnivores;
     RingBuffer<float> historyCarnivores;
     RingBuffer<float> historyPlants;
+
+    // --- Система наблюдения за особью и потомством ---
+    bool show_tracker_window = false;
+    uint32_t selected_dynasty_row_id = 0;
+
+    // --- Система выделения ячеек на карте ---
+    bool has_selected_cell = false;
+    int selected_x = -1;
+    int selected_y = -1;
 };
