@@ -423,10 +423,9 @@ MovementTarget selectMoveDirection(const BehaviorContext& ctx, bool ate) {
 } // namespace
 
 void deductMoveEnergy(Animal& a, float speed, const Simulation& sim) {
-    // Базовая цена шага + линейная скорость + квадратичное сопротивление движения (зависит от массы/размера)
+    // Базовая цена шага + прибавка скорости + сопротивление на основе МАССЫ (actual_size)
     float base_step_cost = 0.5f;
-    float quadratic_drag = speed * speed * a.actual_size * sim.config.drag_mult;
-    float total_cost = base_step_cost + speed * 0.1f + quadratic_drag;
+    float total_cost = base_step_cost + speed * 0.2f + a.actual_size * sim.config.drag_mult;
     
     a.energy = std::max(0.0f, a.energy - total_cost);
 }
@@ -643,49 +642,52 @@ void performMovementAndCombat(BehaviorContext& ctx, bool ate) {
     bool ultimate_moved = false;
     int ultimate_nIdx = ctx.y * ctx.width + ctx.x;
     
-    MovementTarget target = selectMoveDirection(ctx, ate);
-    if (target.dx != 0 || target.dy != 0) {
-        deductMoveEnergy(ctx.animal, ctx.animal.genes.speed, ctx.sim);
-        if (ctx.animal.energy <= 0) {
-            attacker_survived = false;
-            int deathIdx = curr_y * ctx.width + curr_x;
-            
-            while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
-            if (!ctx.nextGrid[deathIdx].animal.alive) {
-                ctx.nextGrid[deathIdx].animal = ctx.animal;
-                ctx.nextGrid[deathIdx].animal.alive = false;
-                ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
-            }
-            ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
-            
-            if (ctx.animal.is_tracked) {
-                ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, curr_x, curr_y, ctx.animal.energy);
-            }
-
-            float biomass_energy = ctx.animal.actual_size * 0.5f;
-            addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
-        } else {
-            int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
-            bool moved = false;
-            
-            if (ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
-                // Только хищники (dietBias >= 0.5) могут наступать на чужие занятые клетки, инициируя бой за них!
-                if (ctx.animal.genes.dietBias >= 0.5f) {
-                    handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
-                } else {
-                    // Травоядные не могут наступать на занятые клетки - движение отменяется, остаемся на месте!
-                    ultimate_nIdx = curr_y * ctx.width + curr_x;
-                    ultimate_moved = false;
+    // Шанс совершить шаг на этом тике зависит от гена скорости (0.0 = 0% шанс, 1.0 = 100% шанс)
+    if (getRandFloat(ctx.rng) < ctx.animal.genes.speed) {
+        MovementTarget target = selectMoveDirection(ctx, ate);
+        if (target.dx != 0 || target.dy != 0) {
+            deductMoveEnergy(ctx.animal, ctx.animal.genes.speed, ctx.sim);
+            if (ctx.animal.energy <= 0) {
+                attacker_survived = false;
+                int deathIdx = curr_y * ctx.width + curr_x;
+                
+                while (ctx.nextGrid[deathIdx].lock.test_and_set(std::memory_order_acquire));
+                if (!ctx.nextGrid[deathIdx].animal.alive) {
+                    ctx.nextGrid[deathIdx].animal = ctx.animal;
+                    ctx.nextGrid[deathIdx].animal.alive = false;
+                    ctx.nextGrid[deathIdx].animal.death_reason = DeathReason::STARVATION;
                 }
+                ctx.nextGrid[deathIdx].lock.clear(std::memory_order_release);
+                
+                if (ctx.animal.is_tracked) {
+                    ctx.sim.dynasty_tracker.handleDeath(ctx.animal.id, DeathReason::STARVATION, curr_x, curr_y, ctx.animal.energy);
+                }
+
+                float biomass_energy = ctx.animal.actual_size * 0.5f;
+                addCarrionAndFertility(ctx, deathIdx, biomass_energy * 0.2f, biomass_energy * 0.1f);
             } else {
-                curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
-                curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
-                ultimate_nIdx = nIdx;
-                ultimate_moved = true;
-            }
-            
-            if (ctx.animal.energy >= ctx.animal.actual_size * 10.0f) {
-                ctx.animal.energy = ctx.animal.actual_size * 10.0f;
+                int nIdx = ((curr_y + target.dy + ctx.height) % ctx.height) * ctx.width + ((curr_x + target.dx + ctx.width) % ctx.width);
+                bool moved = false;
+                
+                if (ctx.currentGrid[nIdx].animal.alive && ctx.currentGrid[nIdx].animal.id != ctx.animal.id) {
+                    // Только хищники (dietBias >= 0.5) могут наступать на чужие занятые клетки, инициируя бой за них!
+                    if (ctx.animal.genes.dietBias >= 0.5f) {
+                        handleCombat(ctx, nIdx, curr_x, curr_y, moved, attacker_survived, ultimate_moved, ultimate_nIdx);
+                    } else {
+                        // Травоядные не могут наступать на занятые клетки - движение отменяется, остаемся на месте!
+                        ultimate_nIdx = curr_y * ctx.width + curr_x;
+                        ultimate_moved = false;
+                    }
+                } else {
+                    curr_x = (curr_x + target.dx + ctx.width) % ctx.width;
+                    curr_y = (curr_y + target.dy + ctx.height) % ctx.height;
+                    ultimate_nIdx = nIdx;
+                    ultimate_moved = true;
+                }
+                
+                if (ctx.animal.energy >= ctx.animal.actual_size * 10.0f) {
+                    ctx.animal.energy = ctx.animal.actual_size * 10.0f;
+                }
             }
         }
     }
