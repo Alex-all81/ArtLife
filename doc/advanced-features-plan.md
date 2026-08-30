@@ -91,7 +91,46 @@ $$\text{effective\_smell\_range} = \text{Smell} \times (0.5\text{f} + 0.5\text{f
 
 ---
 
-## Feature 4: Visualization & GUI Enhancements
+## Feature 4: Genotype-Driven Irrationality & Sensation Signals (Fear & Rage Pendulum)
+
+Currently, the behaviors of all animals are perfectly rational based on their diet. To watch natural selection sculpt rational behaviors out of chaotic genetic madness, we introduce **emotional/instinctual priority genes** that decouple the animal's cognitive choices from its actual digestive stomach.
+
+### 1. The Fear & Rage Trigonometric Pendulum (Эмоциональный маятник)
+We add a new continuous gene `aggression` (`0.0` to `1.0`) that acts as the baseline parameter for behavioral choices. On each tick, the animal calculates its current dynamic **Rage** and **Fear** hormones based on two real-time, normalized situational signals:
+
+#### Signal A: Hunger (Голод)
+$$\text{hunger} = 1.0\text{f} - \left( \frac{\text{energy}}{\text{max\_energy}} \right)$$
+* *If the stomach is completely full, hunger is `0.0`. If starving, hunger is `1.0`, triggering desperation anger.*
+
+#### Signal B: Local Danger (Опасность)
+We scan the adjacent local neighborhood cells for any active threats (predators or enemies) and calculate their aggregate mass/power proximity weight:
+$$\text{danger} = \sum_{\text{threats}} \frac{\text{threat.actual\_size} \times \text{threat.genes.power}}{\text{distance}^2}$$
+*(Value is capped at 1.0f. If no predators are nearby, danger is `0.0`.)*
+
+### 2. The Decision Choice (Вектор воли)
+Using the `aggression` gene, we compute the two non-linear trigonometric hormones:
+$$\text{Fear} = \sin\left(\text{danger} \times \frac{\pi}{2}\right) \times (1.0\text{f} - \text{genes.aggression})$$
+$$\text{Rage} = \sin\left(\text{hunger} \times \frac{\pi}{2}\right) \times \text{genes.aggression}$$
+
+* **Rage Mode ($\text{Rage} > \text{Fear}$):** The animal acts aggressively. It pursues food, ignores nearby enemies, and fights aggressively instead of running when cell collisions occur.
+* **Fear Mode ($\text{Rage} \le \text{Fear}$):** The animal acts defensively. It panics, flees from predators, and yields cells rather than fighting.
+
+*During evolution, some animals will be born with high aggression but low physical power (suicidal), while others will have zero aggression but massive sizes (cowardly giants). Natural selection will rapidly weed out irrational minds, leaving only those whose aggression levels perfectly match their actual physical attributes!*
+
+---
+
+## Feature 5: [Special Release / Future] The Genetic Turing-Tape Sequencer (ИИ-Дебаггер)
+
+For advanced biological simulation, we can represent the animal's brain as a **circular genetic tape of 8 or 16 executable commands** (Sleep, Graze, Hunt, Flee, Wander, Socialize, Share). 
+
+The animal's situational changes (Danger, Hunger, Seasons) act as **program pointer shifts** (e.g. hunger jumps pointer by $+2$, danger jumps by $+5$):
+* **An irrational program** will jump from Hunger to "Sleep", causing starvation.
+* **A rational program** will have compiled its instruction sequence so that hunger jumps lead to "Graze/Hunt", and danger jumps lead to "Flee".
+* **GUI Debugger:** The UI will draw this tape as a running row of circular icons (fangs, shield, grass, zzz) with a real-time arrow indicator hopping across the instructions!
+
+---
+
+## Feature 6: Visualization & GUI Enhancements
 
 We will implement high-signal, professional visualizations for these new systems:
 
