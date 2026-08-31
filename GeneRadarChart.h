@@ -18,6 +18,19 @@ private:
         "Size", "Speed", "Power", "Sight", "Smell", "Social", "Altruism", "Diet"
     };
 
+    // Список GeneId, соответствующих каждой из 8 осей
+    const std::vector<GeneId> axis_gene_ids = {
+        GeneId::Size, GeneId::Speed, GeneId::Power, GeneId::Sight, GeneId::Smell, GeneId::SocialBias, GeneId::Altruism, GeneId::DietBias
+    };
+
+    // Служебная функция для нормализации значений генов с учетом их реального физического диапазона [Min, Max]
+    float getNormalizedValue(GeneId id, float val) const {
+        float min_v = getGeneMin(id);
+        float max_v = getGeneMax(id);
+        if (max_v <= min_v) return 0.0f;
+        return std::clamp((val - min_v) / (max_v - min_v), 0.0f, 1.0f);
+    }
+
     // Служебная функция для преобразования полярных координат в экранные
     ImVec2 getAxisPos(ImVec2 center, float radius, int axis_idx, float value) const {
         // Делим окружность на 8 равных частей (шаг 45 градусов или pi/4)
@@ -121,10 +134,10 @@ public:
                 float min_val = 0.0f, med_val = 0.0f, max_val = 0.0f;
                 auto it = globalStats.find(stat_keys[i]);
                 if (it != globalStats.end()) {
-                    // Значения генов в симуляторе уже находятся в диапазоне [0.0, 1.0]
-                    min_val = std::clamp(it->second.min_val, 0.0f, 1.0f);
-                    med_val = std::clamp(it->second.median, 0.0f, 1.0f);
-                    max_val = std::clamp(it->second.max_val, 0.0f, 1.0f);
+                    // Нормализуем значения в соответствии со штрих-диапазоном гена!
+                    min_val = getNormalizedValue(axis_gene_ids[i], it->second.min_val);
+                    med_val = getNormalizedValue(axis_gene_ids[i], it->second.median);
+                    max_val = getNormalizedValue(axis_gene_ids[i], it->second.max_val);
                 }
                 
                 min_poly[i] = getAxisPos(center, max_radius, i, min_val);
@@ -153,15 +166,12 @@ public:
         if (show_selected_animal && selected_animal && selected_animal->alive) {
             std::vector<ImVec2> animal_poly(8);
             
-            // Считываем реальные гены выбранной особи
-            animal_poly[0] = getAxisPos(center, max_radius, 0, std::clamp(selected_animal->genes.size, 0.0f, 1.0f));
-            animal_poly[1] = getAxisPos(center, max_radius, 1, std::clamp(selected_animal->genes.speed, 0.0f, 1.0f));
-            animal_poly[2] = getAxisPos(center, max_radius, 2, std::clamp(selected_animal->genes.power, 0.0f, 1.0f));
-            animal_poly[3] = getAxisPos(center, max_radius, 3, std::clamp(selected_animal->genes.sight, 0.0f, 1.0f));
-            animal_poly[4] = getAxisPos(center, max_radius, 4, std::clamp(selected_animal->genes.smell, 0.0f, 1.0f));
-            animal_poly[5] = getAxisPos(center, max_radius, 5, std::clamp(selected_animal->genes.socialBias, 0.0f, 1.0f));
-            animal_poly[6] = getAxisPos(center, max_radius, 6, std::clamp(selected_animal->genes.altruism, 0.0f, 1.0f));
-            animal_poly[7] = getAxisPos(center, max_radius, 7, std::clamp(selected_animal->genes.dietBias, 0.0f, 1.0f));
+            // Нормализуем реальные гены выбранной особи с учетом их реального физического диапазона
+            for (int i = 0; i < 8; ++i) {
+                float raw_val = selected_animal->genes[axis_gene_ids[i]];
+                float norm_val = getNormalizedValue(axis_gene_ids[i], raw_val);
+                animal_poly[i] = getAxisPos(center, max_radius, i, norm_val);
+            }
 
             // Рисуем золотой контур
             for (int i = 0; i < 8; ++i) {
