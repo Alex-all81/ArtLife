@@ -145,8 +145,11 @@ public:
                 max_poly[i] = getAxisPos(center, max_radius, i, max_val);
             }
 
-            // Рисуем медианный заполненный полигон (Shaded Green)
-            draw_list->AddConvexPolyFilled(med_poly.data(), 8, IM_COL32(0, 255, 100, 45));
+            // Рисуем медианный заполненный полигон как веер треугольников из центра (Triangle Fan),
+            // так как радарный график часто является вогнутым (concave), что ломает триангуляцию стандартного AddConvexPolyFilled!
+            for (int i = 0; i < 8; ++i) {
+                draw_list->AddTriangleFilled(center, med_poly[i], med_poly[(i + 1) % 8], IM_COL32(0, 255, 100, 45));
+            }
             for (int i = 0; i < 8; ++i) {
                 draw_list->AddLine(med_poly[i], med_poly[(i + 1) % 8], IM_COL32(0, 255, 100, 160), 1.5f);
             }
