@@ -130,7 +130,40 @@ The animal's situational changes (Danger, Hunger, Seasons) act as **program poin
 
 ---
 
-## Feature 6: Visualization & GUI Enhancements
+## Feature 6: Bergmann's Heat-Loss Law & Thermal Insulation (Борьба с карликовостью)
+
+Currently, the ecosystem suffers from "pygmy trap" evolutionary selection: in times of scarcity (winter/seasons), small animals easily survive on tiny scraps of grass (energy cost is very low), while giants starve. To restore evolutionary balance and give large and very large animals their own crucial survival niche, we implement **Bergmann's Heat-Loss Law** based on surface-to-volume ratio ($S/V$).
+
+### 1. Thermodynamic Cold Tax (Теплопотери на холоде)
+Small bodies have massive surface areas relative to their volumes, causing them to lose heat almost instantly on cold ticks. Large bodies have high volume-to-surface-area ratios, providing a natural insulation (thermos-effect).
+$$\text{HeatLossMult} = 1.0\text{f} + \frac{\text{ColdPenalty}}{\text{actual\_size}}$$
+$$\text{metabolism} = \text{BaseMetabolism} \times \text{HeatLossMult}$$
+
+* **During Winter (`ColdPenalty = 1.0`):**
+  * **Tiny Mouse (`actual_size = 0.1`):** HeatLossMult = `1.0 + 10.0 = 11.0x`! Its metabolism explodes by 1100%, causing instant freezing and starvation in 1 tick unless it eats continuously.
+  * **Giant Mammoth (`actual_size = 4.0`):** HeatLossMult = `1.0 + 0.25 = 1.25x`! Its metabolism barely increases by 25%. On its massive fat reserves, it easily survives 45+ ticks of deep winter without any food!
+
+---
+
+## Feature 7: Tall Vegetation Canopy Access Limits (Порог высоты растений)
+
+During harsh winter seasons, low grass on the ground is covered by snow/frost and dies out (density falls to 0). Only tall, woody, hardy trees/canopies (`plant_genes.size >= 1.5f`) remain accessible.
+* **Height Limit Rule:** An animal can only feed on plants if its physical size is high enough to reach the foliage:
+  $$\text{can\_eat\_tall\_plant} = \text{actual\_size} \ge \text{plant\_genes.size} \times 0.3\text{f}$$
+* **Evolutionary Impact:** Small animals are physically blocked from eating trees and will starve to death in winter, while giants easily graze on tall, evergreen canopies, creating an absolute survival monopoly for large body sizes.
+
+---
+
+## Feature 8: Migrational Range Locks (Миграционная ловушка мелких)
+
+Under our new mass-scaled locomotion cost formula, moving a cell costs:
+$$\text{MoveCost} = 0.5\text{f} + \text{speed} \times 0.2\text{f} + \text{actual\_size} \times \text{drag\_mult}$$
+* **Tiny Mouse (`actual_size = 0.1`):** A single step costs `0.8` energy, which is 80% of its maximum capacity (`1.0`). If its local cell runs out of food, it is physically trapped; a single step to migrate will starve it.
+* **Giant Mammoth (`actual_size = 4.0`):** A single step costs `11.0` energy, which is only 27% of its maximum capacity (`40.0`). It can easily migrate 3-4 cells across barren snow wastelands to find warm, fertile oases.
+
+---
+
+## Feature 9: Visualization & GUI Enhancements
 
 We will implement high-signal, professional visualizations for these new systems:
 
