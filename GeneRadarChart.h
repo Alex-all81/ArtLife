@@ -58,27 +58,8 @@ public:
         show_selected_animal = show;
     }
 
-    // Главная функция отрисовки виджета
-    void draw(const Simulation& sim, const std::map<std::string, GeneStats>& globalStats) {
-        ImGui::Begin("Global Gene Octagram");
-
-        // Чекбоксы управления режимами отображения вверху окна
-        ImGui::Checkbox("Show World Stats (Min/Med/Max)", &show_world_stats);
-        ImGui::SameLine();
-        ImGui::Checkbox("Show Selected Animal (Gold)", &show_selected_animal);
-
-        ImGui::Separator();
-
-        // Резервируем квадратную область для рисования графика
-        ImVec2 size = ImGui::GetContentRegionAvail();
-        float width = size.x;
-        float height = size.y;
-        float chart_size = std::min(width, height);
-        
-        if (chart_size < 100.0f) {
-            chart_size = 200.0f; // Дефолтный размер если окно свернуто
-        }
-
+    // Вспомогательный метод для отрисовки самого графика на любом ImDrawList (например, внутри кастомных окон)
+    void drawContent(const Simulation& sim, const std::map<std::string, GeneStats>& stats, const Animal* animal_to_draw, float chart_size, bool draw_world_stats) {
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         ImVec2 start_pos = ImGui::GetCursorScreenPos();
         
@@ -124,16 +105,16 @@ public:
             "02. Size", "03. Speed", "04. Power", "08. Sight", "09. Smell", "10. Social Bias", "11. Altruism", "01. Diet (0=H, 1=C)"
         };
 
-        // 2. Рисуем статистику мира (если включено и есть данные)
-        if (show_world_stats && !globalStats.empty()) {
+        // 2. Рисуем статистику (если включено и есть данные)
+        if (draw_world_stats && !stats.empty()) {
             std::vector<ImVec2> min_poly(8);
             std::vector<ImVec2> max_poly(8);
             std::vector<ImVec2> med_poly(8);
 
             for (int i = 0; i < 8; ++i) {
                 float min_val = 0.0f, med_val = 0.0f, max_val = 0.0f;
-                auto it = globalStats.find(stat_keys[i]);
-                if (it != globalStats.end()) {
+                auto it = stats.find(stat_keys[i]);
+                if (it != stats.end()) {
                     // Нормализуем значения в соответствии со штрих-диапазоном гена!
                     min_val = getNormalizedValue(axis_gene_ids[i], it->second.min_val);
                     med_val = getNormalizedValue(axis_gene_ids[i], it->second.median);
@@ -165,13 +146,13 @@ public:
             }
         }
 
-        // 3. Накладываем профиль выбранной особи (Gold Line + Vertices)
-        if (show_selected_animal && selected_animal && selected_animal->alive) {
+        // 3. Накладываем профиль особи (Gold Line + Vertices)
+        if (animal_to_draw) {
             std::vector<ImVec2> animal_poly(8);
             
             // Нормализуем реальные гены выбранной особи с учетом их реального физического диапазона
             for (int i = 0; i < 8; ++i) {
-                float raw_val = selected_animal->genes[axis_gene_ids[i]];
+                float raw_val = animal_to_draw->genes[axis_gene_ids[i]];
                 float norm_val = getNormalizedValue(axis_gene_ids[i], raw_val);
                 animal_poly[i] = getAxisPos(center, max_radius, i, norm_val);
             }
@@ -189,16 +170,42 @@ public:
         }
 
         // Маленькая подпись легенды внизу графика
-        ImGui::SetCursorPosY(start_pos.y + chart_size + 10.0f - ImGui::GetWindowPos().y);
+        ImGui::SetCursorScreenPos(ImVec2(start_pos.x, start_pos.y + chart_size + 10.0f));
         ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "--- Max");
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.4f, 1.0f), "--- Median");
+        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.4f, 1.0f), "--- Median/Mean");
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.1f, 0.5f, 1.0f, 1.0f), "--- Min");
-        if (selected_animal && selected_animal->alive) {
+        if (animal_to_draw) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.0f, 1.0f), "--- Selected (ID:%u)", selected_animal->id);
+            if (animal_to_draw->id != 0) {
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.0f, 1.0f), "--- Selected (ID:%u)", animal_to_draw->id);
+            } else {
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.0f, 1.0f), "--- Target Profile");
+            }
         }
+    }
+
+    // Главная функция отрисовки виджета
+    void draw(const Simulation& sim, const std::map<std::string, GeneStats>& globalStats) {
+        ImGui::Begin("Global Gene Octagram");
+
+        // Чекбоксы управления режимами отображения вверху окна
+        ImGui::Checkbox("Show World Stats (Min/Med/Max)", &show_world_stats);
+        ImGui::SameLine();
+        ImGui::Checkbox("Show Selected Animal (Gold)", &show_selected_animal);
+
+        ImGui::Separator();
+
+        // Резервируем квадратную область для рисования графика
+        ImVec2 size = ImGui::GetContentRegionAvail();
+        float chart_size = std::min(size.x, size.y);
+        
+        if (chart_size < 100.0f) {
+            chart_size = 200.0f; // Дефолтный размер если окно свернуто
+        }
+
+        drawContent(sim, globalStats, (show_selected_animal && selected_animal && selected_animal->alive) ? selected_animal : nullptr, chart_size, show_world_stats);
 
         ImGui::End();
     }

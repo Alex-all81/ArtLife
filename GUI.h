@@ -8,6 +8,9 @@
 #include <map>
 #include <thread>
 #include <mutex>
+#include <memory>
+
+class AdvancedSpawner;
 #include <atomic>
 #include <unordered_set>
 #include <queue>
@@ -179,4 +182,8 @@ private:
     bool has_selected_cell = false;
     int selected_x = -1;
     int selected_y = -1;
+
+    // --- Advanced Spawner sandbox tool ---
+    bool show_spawner_tool = false;
+    std::unique_ptr<AdvancedSpawner> spawner;
 };

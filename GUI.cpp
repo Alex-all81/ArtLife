@@ -1,4 +1,5 @@
 #include "GUI.h"
+#include "AdvancedSpawner.h"
 #include <GL/glew.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
@@ -40,6 +41,8 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     snapGrid = simulation.getGrid();
     initViewHandlers();
     
+    spawner = std::make_unique<AdvancedSpawner>();
+
     simRunning = true;
     simThread = std::thread(&GUI::simLoop, this);
 }
@@ -464,6 +467,10 @@ void GUI::run() {
 
         renderImGui();
         renderGeneWindow();
+        
+        if (show_spawner_tool) {
+            spawner->render(simulation, actionQueue, actionMutex, gridTexture, guiGrid, selected_x, selected_y, has_selected_cell, show_spawner_tool);
+        }
         
         // Отрисовка радарного графика генов (октаграмма)
         radar_chart.draw(simulation, simulation.getGeneStatistics());
@@ -1071,6 +1078,14 @@ void GUI::renderImGui() {
             actionQueue.push([this]() { simulation.removePlants(1000000); });
         }
     }
+
+    ImGui::Separator();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.5f, 0.4f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.7f, 0.5f, 1.0f));
+    if (ImGui::Button("Open Advanced Spawning Sandbox", ImVec2(-1, 30))) {
+        show_spawner_tool = !show_spawner_tool;
+    }
+    ImGui::PopStyleColor(2);
 
     ImGui::Separator();
     ImGui::Text("Environment Settings:");

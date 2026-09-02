@@ -40,6 +40,8 @@ public:
     
     void addAnimals(int count);
     void addPlants(int count);
+    void spawnAnimalAt(int x, int y, const Genes& genes, bool overwrite = false);
+    void spawnPlantAt(int x, int y, const Genes& genes, int count, bool overwrite = false);
     void restart(const std::string& configFile);
     void removeAnimals(int count);
     void removePlants(int count);
