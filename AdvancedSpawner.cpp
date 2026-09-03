@@ -600,7 +600,21 @@ void AdvancedSpawner::render(
                 auto draw_gene_slider = [](const std::string& name, GeneId id, Genes& genes) {
                     float min_v = getGeneMin(id);
                     float max_v = getGeneMax(id);
-                    ImGui::SliderFloat(name.c_str(), &genes[id], min_v, max_v, "%.2f");
+                    ImGui::PushID(name.c_str());
+                    ImGui::TextUnformatted(name.c_str());
+                    
+                    ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
+                    ImGui::PushItemWidth(130.0f);
+                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "%.2f");
+                    ImGui::PopItemWidth();
+                    
+                    ImGui::SameLine();
+                    ImGui::PushItemWidth(60.0f);
+                    if (ImGui::InputFloat("##input", &genes[id], 0.0f, 0.0f, "%.2f")) {
+                        genes[id] = std::clamp(genes[id], min_v, max_v);
+                    }
+                    ImGui::PopItemWidth();
+                    ImGui::PopID();
                 };
 
                 draw_gene_slider("Size (Mass/Size)", GeneId::Size, animal_base_genes);
@@ -710,7 +724,21 @@ void AdvancedSpawner::render(
                 auto draw_gene_slider = [](const std::string& name, GeneId id, Genes& genes) {
                     float min_v = getGeneMin(id);
                     float max_v = getGeneMax(id);
-                    ImGui::SliderFloat(name.c_str(), &genes[id], min_v, max_v, "%.2f");
+                    ImGui::PushID(name.c_str());
+                    ImGui::TextUnformatted(name.c_str());
+                    
+                    ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
+                    ImGui::PushItemWidth(130.0f);
+                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "%.2f");
+                    ImGui::PopItemWidth();
+                    
+                    ImGui::SameLine();
+                    ImGui::PushItemWidth(60.0f);
+                    if (ImGui::InputFloat("##input", &genes[id], 0.0f, 0.0f, "%.2f")) {
+                        genes[id] = std::clamp(genes[id], min_v, max_v);
+                    }
+                    ImGui::PopItemWidth();
+                    ImGui::PopID();
                 };
 
                 draw_gene_slider("Size (Wood Volume)", GeneId::Size, plant_base_genes);

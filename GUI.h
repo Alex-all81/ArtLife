@@ -11,6 +11,7 @@
 #include <memory>
 
 class AdvancedSpawner;
+class ConfigWindow;
 #include <atomic>
 #include <unordered_set>
 #include <queue>
@@ -186,4 +187,8 @@ private:
     // --- Advanced Spawner sandbox tool ---
     bool show_spawner_tool = false;
     std::unique_ptr<AdvancedSpawner> spawner;
+
+    // --- World Config Settings window ---
+    bool show_config_window = false;
+    std::unique_ptr<ConfigWindow> configWindow;
 };

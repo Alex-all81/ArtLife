@@ -1,0 +1,262 @@
+#include "ConfigWindow.h"
+#include "imgui.h"
+#include <fstream>
+#include <nlohmann/json.hpp>
+
+ConfigWindow::ConfigWindow() {
+}
+
+ConfigWindow::~ConfigWindow() {
+}
+
+void ConfigWindow::drawConfigItem(const std::string& label, float& value, float min_val, float max_v, const std::string& desc, bool is_float) {
+    ImGui::PushID(label.c_str());
+    ImGui::TextUnformatted(label.c_str());
+    
+    // Выравниваем: ползунок начинается за 245 пикселей от правого края, поле ввода - за 105 пикселей
+    ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
+    ImGui::PushItemWidth(130.0f);
+    ImGui::SliderFloat("##val", &value, min_val, max_v, "%.3f");
+    ImGui::PopItemWidth();
+    
+    ImGui::SameLine();
+    ImGui::PushItemWidth(65.0f);
+    if (ImGui::InputFloat("##input", &value, 0.0f, 0.0f, "%.3f")) {
+        value = std::clamp(value, min_val, max_v);
+    }
+    ImGui::PopItemWidth();
+    
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s\n\nMin: %.3f | Max: %.3f", desc.c_str(), min_val, max_v);
+    }
+    ImGui::PopID();
+}
+
+void ConfigWindow::drawConfigItem(const std::string& label, int& value, int min_val, int max_v, const std::string& desc) {
+    ImGui::PushID(label.c_str());
+    ImGui::TextUnformatted(label.c_str());
+    
+    ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
+    ImGui::PushItemWidth(130.0f);
+    ImGui::SliderInt("##val", &value, min_val, max_v);
+    ImGui::PopItemWidth();
+    
+    ImGui::SameLine();
+    ImGui::PushItemWidth(65.0f);
+    if (ImGui::InputInt("##input", &value, 0, 0)) {
+        value = std::clamp(value, min_val, max_v);
+    }
+    ImGui::PopItemWidth();
+    
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s\n\nMin: %d | Max: %d", desc.c_str(), min_val, max_v);
+    }
+    ImGui::PopID();
+}
+
+void ConfigWindow::drawConfigItem(const std::string& label, bool& value, const std::string& desc) {
+    ImGui::PushID(label.c_str());
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
+    ImGui::Checkbox("##val", &value);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", desc.c_str());
+    }
+    ImGui::PopID();
+}
+
+void ConfigWindow::render(
+    Simulation& sim,
+    std::queue<std::function<void()>>& actionQueue,
+    std::mutex& actionMutex,
+    bool& show_window
+) {
+    if (!show_window) return;
+
+    if (!initialized) {
+        // Копируем текущую активную конфигурацию мира в локальный буфер UI
+        ui_config = sim.config;
+        initialized = true;
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("World Configuration Panel", &show_window, ImGuiWindowFlags_NoCollapse)) {
+        ImGui::End();
+        return;
+    }
+
+    // Создаем удобный вертикальный скроллируемый child для настроек
+    ImGui::BeginChild("SettingsScrollRegion", ImVec2(0, -95), true);
+
+    // ==========================================================
+    // SECTION 1: GRID & INITIALIZATION (Reset Required)
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Grid & Starting Population (Restart Required)")) {
+        ImGui::Indent();
+        drawConfigItem("Grid Width", ui_config.grid_width, 16, 512, 
+            "The horizontal width of the 2D world grid.\nNote: Modifying this requires starting a new simulation!");
+        drawConfigItem("Grid Height", ui_config.grid_height, 16, 512, 
+            "The vertical height of the 2D world grid.\nNote: Modifying this requires starting a new simulation!");
+        drawConfigItem("Initial Animals", ui_config.initial_animals, 0, 5000, 
+            "The initial animal population spawned on a new simulation restart.");
+        drawConfigItem("Initial Plants", ui_config.initial_plants, 0, 10000, 
+            "The initial plants density patches spawned on a new simulation restart.");
+        drawConfigItem("Initial Herbivore Ratio", ui_config.initial_herbivore_ratio, 0.0f, 1.0f, 
+            "The fraction of herbivores vs carnivores spawned during initial startup.\n1.0 = all herbivores, 0.0 = all carnivores.");
+        ImGui::Unindent();
+    }
+
+    // ==========================================================
+    // SECTION 2: ENVIRONMENT & CLIMATE
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Environment & Climate Settings")) {
+        ImGui::Indent();
+        drawConfigItem("Base Sunlight", ui_config.sunlight_base, 0.1f, 5.0f, 
+            "The baseline sunlight intensity. Higher values boost plant growth and photosynthesis rate across all cells.");
+        drawConfigItem("Enable Seasons", ui_config.seasons_enabled, 
+            "Toggles sinusoidal seasonal sunlight oscillations over time (representing winter/summer cycles).");
+        if (ui_config.seasons_enabled) {
+            drawConfigItem("Seasons Period", ui_config.seasons_period, 100, 10000, 
+                "The duration (in ticks) of one complete seasonal winter-summer cycle.");
+            drawConfigItem("Min Sunlight", ui_config.min_sunlight, 0.0f, 2.0f, 
+                "The minimum sunlight limit during seasonal winter peaks.");
+            drawConfigItem("Max Sunlight", ui_config.max_sunlight, 0.5f, 5.0f, 
+                "The maximum sunlight limit during seasonal summer peaks.");
+        }
+        drawConfigItem("Fertility Decay", ui_config.fertility_decay, 0.0001f, 0.01f, 
+            "The rate at which cell soil fertility decays back to baseline. High fertility accelerates local plant regrowth.");
+        ImGui::Unindent();
+    }
+
+    // ==========================================================
+    // SECTION 3: EVOLUTION & MUTATION
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Evolution & Mutation Parameters")) {
+        ImGui::Indent();
+        drawConfigItem("Mutation Step", ui_config.mutation_step, 0.01f, 0.5f, 
+            "The maximum percentage offset applied to a gene during minor step mutations during reproduction.");
+        drawConfigItem("Replace Factor", ui_config.replace_factor, 0.0f, 0.5f, 
+            "The probability of a gene undergoing a complete random replacement instead of minor step mutation.");
+        drawConfigItem("Baseline Max Age", ui_config.base_max_age, 50, 1000, 
+            "The standard base maximum lifespan (in ticks) of animals. Genetics size modifies this value quadratically.");
+        ImGui::Unindent();
+    }
+
+    // ==========================================================
+    // SECTION 4: PHYSIOLOGICAL CONSTANTS
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Physiological & Biomechanics Constants")) {
+        ImGui::Indent();
+        drawConfigItem("Maturation Mult", ui_config.maturation_mult, 1.0f, 50.0f, 
+            "Multiplier for juvenile maturation age. Scaled based on genetic size:\nmaturation_age = size * mult + add.");
+        drawConfigItem("Maturation Add", ui_config.maturation_add, 1.0f, 100.0f, 
+            "Baseline additive ticks before a newborn juvenile animal reaches mature adulthood.");
+        drawConfigItem("Lifespan Mult", ui_config.lifespan_mult, 0.0f, 25.0f, 
+            "Lifespan boost multiplier for large organisms. Compensates large giants with longer lives:\nboost = size * size * mult.");
+        drawConfigItem("Locomotion Drag Mult", ui_config.drag_mult, 0.1f, 10.0f, 
+            "Fluid drag resistance coefficient. Scales movement energy cost with animal mass:\ncost = base_cost + size * drag_mult.");
+        ImGui::Unindent();
+    }
+
+    // ==========================================================
+    // SECTION 5: SOCIAL Altruism & Combat
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Social, Altruism, & Combat Dynamics")) {
+        ImGui::Indent();
+        drawConfigItem("Cooperation Mult", ui_config.coop_mult, 0.0f, 2.0f, 
+            "Combat cooperation multiplier. nearby species of the same clan help block incoming damage or boost attack:\nsynergy_boost = ally_power * socialBias * mult.");
+        drawConfigItem("Altruism Threshold", ui_config.altruism_threshold, 0.0f, 1.0f, 
+            "Minimum altruism gene value required before an animal consents to share surplus energy with a starving neighbor.");
+        drawConfigItem("Parent Altruism Threshold", ui_config.altruism_parent_threshold, 0.1f, 1.0f, 
+            "The percentage of maximum energy a parent must possess before agreeing to transfer milk/energy to its child.");
+        drawConfigItem("Parent Energy Reserve", ui_config.altruism_parent_reserve, 0.1f, 1.0f, 
+            "The reserve fraction of energy a parent forcefully holds onto when sharing, protecting themselves from self-starvation.");
+        drawConfigItem("Altruism Transfer Fraction", ui_config.altruism_transfer_mult, 0.05f, 0.8f, 
+            "The exact fraction of surplus energy transferred in a single altruistic sharing event.");
+        drawConfigItem("Altruism Max Target Satiety", ui_config.altruism_target_threshold, 0.1f, 1.0f, 
+            "Maximum satiety of the target receiver. Altruists will stop sharing energy if the target is already reasonably full.");
+        drawConfigItem("Child Efficiency Boost", ui_config.child_eff_boost, 0.0f, 1.5f, 
+            "Digestion efficiency bonus multiplier for children during growth phases, assisting early survival.");
+        ImGui::Unindent();
+    }
+
+    // ==========================================================
+    // SECTION 6: SYSTEM DIRECTORIES & DISK LOGS
+    // ==========================================================
+    if (ImGui::CollapsingHeader("Disk Records & Folders")) {
+        ImGui::Indent();
+        drawConfigItem("Record Interval", ui_config.record_interval, 10, 10000, 
+            "The frequency (in ticks) at which global population statistics are dumped to disk.");
+        
+        ImGui::Text("Records Directory: %s", ui_config.records_dir.c_str());
+        ImGui::Text("Saves Directory:   %s", ui_config.saves_dir.c_str());
+        ImGui::Unindent();
+    }
+
+    ImGui::EndChild(); // SettingsScrollRegion
+
+    ImGui::Separator();
+
+    // ==========================================================
+    // LOWER AREA: APPLY, LOAD, AND SAVE ACTIONS
+    // ==========================================================
+    ImGui::Text("File & Config Actions:");
+
+    // 1. apply to current running sandbox
+    if (ImGui::Button("Apply to Simulation", ImVec2(180, 25))) {
+        WorldConfig conf = ui_config;
+        std::lock_guard<std::mutex> lock(actionMutex);
+        actionQueue.push([&sim, conf]() {
+            sim.config = conf;
+        });
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(Applies settings immediately to the active simulation)");
+
+    // 2. Load from custom path
+    ImGui::PushItemWidth(120);
+    ImGui::InputText("##load_file", custom_load_path, sizeof(custom_load_path));
+    ImGui::PopItemWidth();
+    ImGui::SameLine();
+    if (ImGui::Button("Load from File", ImVec2(120, 25))) {
+        WorldConfig loaded;
+        if (loaded.loadFromFile(custom_load_path)) {
+            ui_config = loaded;
+            WorldConfig conf = loaded;
+            std::lock_guard<std::mutex> lock(actionMutex);
+            actionQueue.push([&sim, conf]() {
+                sim.config = conf;
+            });
+        }
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(Loads JSON and updates current session)");
+
+    // 3. Save to config.json (Default configuration)
+    if (ImGui::Button("Save to default (config.json)", ImVec2(240, 25))) {
+        ui_config.saveToFile("config.json");
+        WorldConfig conf = ui_config;
+        std::lock_guard<std::mutex> lock(actionMutex);
+        actionQueue.push([&sim, conf]() {
+            sim.config = conf;
+        });
+    }
+
+    // 4. Save As...
+    ImGui::SameLine();
+    ImGui::PushItemWidth(120);
+    ImGui::InputText("##save_file", custom_save_path, sizeof(custom_save_path));
+    ImGui::PopItemWidth();
+    ImGui::SameLine();
+    if (ImGui::Button("Save As...", ImVec2(100, 25))) {
+        ui_config.saveToFile(custom_save_path);
+    }
+
+    ImGui::End();
+}

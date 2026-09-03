@@ -37,6 +37,7 @@ set(SOURCES
     Simulation.cpp 
     GUI.cpp
     AdvancedSpawner.cpp
+    ConfigWindow.cpp
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp

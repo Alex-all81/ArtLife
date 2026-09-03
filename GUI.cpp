@@ -1,5 +1,6 @@
 #include "GUI.h"
 #include "AdvancedSpawner.h"
+#include "ConfigWindow.h"
 #include <GL/glew.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
@@ -24,6 +25,17 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImPlot::CreateContext();
+
+    // Настройка контрастного неонового стиля слайдеров для лучшей видимости при перетаскивании
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.15f, 0.15f, 0.15f, 1.0f);
+        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.25f, 0.25f, 0.25f, 1.0f);
+        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.08f, 0.30f, 0.25f, 1.0f);   // Глубокий темно-бирюзовый
+        style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.10f, 0.65f, 0.50f, 1.0f);         // Яркий изумрудный
+        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.20f, 0.95f, 0.70f, 1.0f);   // Неоновый мятный
+    }
+
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init("#version 130");
     
@@ -42,6 +54,7 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     initViewHandlers();
     
     spawner = std::make_unique<AdvancedSpawner>();
+    configWindow = std::make_unique<ConfigWindow>();
 
     simRunning = true;
     simThread = std::thread(&GUI::simLoop, this);
@@ -470,6 +483,10 @@ void GUI::run() {
         
         if (show_spawner_tool) {
             spawner->render(simulation, actionQueue, actionMutex, gridTexture, guiGrid, selected_x, selected_y, has_selected_cell, show_spawner_tool);
+        }
+
+        if (show_config_window) {
+            configWindow->render(simulation, actionQueue, actionMutex, show_config_window);
         }
         
         // Отрисовка радарного графика генов (октаграмма)
@@ -980,6 +997,13 @@ void GUI::renderImGui() {
 
     ImGui::Begin("Simulation Control");
     ImGui::Text("Tick: %s", formatWithSeparators(currentTick).c_str());
+    ImGui::SameLine(ImGui::GetWindowWidth() - 36.0f);
+    if (ImGui::Button("\xE2\x9A\x99", ImVec2(24, 24))) { // UTF-8 '⚙' gear icon
+        show_config_window = !show_config_window;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Open World Configuration Panel");
+    }
     
     float currentFps = ImGui::GetIO().Framerate;
     ImGui::Text("GUI FPS: %.1f (%.2f ms/frame)", currentFps, currentFps > 0.0 ? 1000.0f / currentFps : 0.0);
