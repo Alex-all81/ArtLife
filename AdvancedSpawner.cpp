@@ -1,5 +1,6 @@
 #include "AdvancedSpawner.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <random>
@@ -38,6 +39,58 @@ AdvancedSpawner::AdvancedSpawner() {
 }
 
 AdvancedSpawner::~AdvancedSpawner() {
+}
+
+SpawnerState AdvancedSpawner::getSpawnerState() const {
+    SpawnerState s;
+    s.animal_genes = animal_base_genes;
+    s.animal_variance = animal_enable_variance;
+    s.animal_spread = animal_variance_spread;
+    s.animal_dist = animal_distribution_type;
+    
+    s.plant_genes = plant_base_genes;
+    s.plant_variance = plant_enable_variance;
+    s.plant_spread = plant_variance_spread;
+    s.plant_dist = plant_distribution_type;
+    s.plant_density = plant_density_per_cell;
+    s.plant_variance_density = plant_density_variance;
+    
+    s.target_x = target_x;
+    s.target_y = target_y;
+    s.brush_mode = brush_mode;
+    s.radius = radius;
+    s.rect_w = rect_width;
+    s.rect_h = rect_height;
+    s.rotation = rotation;
+    s.spawn_qty = spawn_quantity;
+    s.dist_mode = distribution_mode;
+    s.overwrite = overwrite_existing;
+    return s;
+}
+
+void AdvancedSpawner::setSpawnerState(const SpawnerState& s) {
+    animal_base_genes = s.animal_genes;
+    animal_enable_variance = s.animal_variance;
+    animal_variance_spread = s.animal_spread;
+    animal_distribution_type = s.animal_dist;
+    
+    plant_base_genes = s.plant_genes;
+    plant_enable_variance = s.plant_variance;
+    plant_variance_spread = s.plant_spread;
+    plant_distribution_type = s.plant_dist;
+    plant_density_per_cell = s.plant_density;
+    plant_density_variance = s.plant_variance_density;
+    
+    target_x = s.target_x;
+    target_y = s.target_y;
+    brush_mode = s.brush_mode;
+    radius = s.radius;
+    rect_width = s.rect_w;
+    rect_height = s.rect_h;
+    rotation = s.rotation;
+    spawn_quantity = s.spawn_qty;
+    distribution_mode = s.dist_mode;
+    overwrite_existing = s.overwrite;
 }
 
 void AdvancedSpawner::loadPresets() {
@@ -380,6 +433,15 @@ void AdvancedSpawner::render(
 ) {
     if (!show_window) return;
 
+    if (!initialized) {
+        backup_state = getSpawnerState();
+        history.clear();
+        initialized = true;
+    }
+
+    // Делаем снимок оригинального состояния строго ДО начала каких-либо изменений на текущем кадре
+    SpawnerState pre_frame_state = getSpawnerState();
+
     // Устанавливаем комфортный фиксированный размер окна
     ImGui::SetNextWindowSize(ImVec2(800, 560), ImGuiCond_FirstUseEver);
     
@@ -390,6 +452,9 @@ void AdvancedSpawner::render(
         ImGui::End();
         return;
     }
+
+    ImGuiIO& io = ImGui::GetIO();
+    bool ctrl = io.KeyCtrl;
 
     // Рендерим жесткую табличную сетку для изоляции колонок по горизонтали
     if (ImGui::BeginTable("spawner_layout_table", 2, ImGuiTableFlags_SizingFixedFit)) {
@@ -441,7 +506,7 @@ void AdvancedSpawner::render(
                         rect_height = std::clamp(rect_height + wheel, 1.0f, 100.0f);
                     }
                 } else {
-                    if (brush_mode == 1) { // Радиус круга
+                    if (brush_mode == 1) { // : Радиус круга
                         radius = std::clamp(radius + wheel, 1.0f, 50.0f);
                     } else if (brush_mode == 2) { // Ширина прямоугольника
                         rect_width = std::clamp(rect_width + wheel, 1.0f, 100.0f);
@@ -530,7 +595,6 @@ void AdvancedSpawner::render(
 
         if (brush_mode == 1) {
             ImGui::SliderFloat("Radius", &radius, 1.0f, 50.0f, "%.1f cells");
-            ImGui::TextDisabled("Scroll wheel over minimap to resize");
         } else if (brush_mode == 2) {
             ImGui::SliderFloat("Width", &rect_width, 1.0f, 100.0f, "%.1f");
             ImGui::SliderFloat("Height", &rect_height, 1.0f, 100.0f, "%.1f");
@@ -597,7 +661,7 @@ void AdvancedSpawner::render(
 
                 // Слайдеры генов
                 ImGui::Text("Base Genome (DNA):");
-                auto draw_gene_slider = [](const std::string& name, GeneId id, Genes& genes) {
+                auto draw_gene_slider = [&](const std::string& name, GeneId id, Genes& genes) {
                     float min_v = getGeneMin(id);
                     float max_v = getGeneMax(id);
                     ImGui::PushID(name.c_str());
@@ -605,7 +669,9 @@ void AdvancedSpawner::render(
                     
                     ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
                     ImGui::PushItemWidth(130.0f);
-                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "%.2f");
+                    
+                    // Скрываем текст внутри ползунка
+                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "");
                     ImGui::PopItemWidth();
                     
                     ImGui::SameLine();
@@ -721,7 +787,7 @@ void AdvancedSpawner::render(
 
                 // Слайдеры генов растений
                 ImGui::Text("Base Genome (DNA):");
-                auto draw_gene_slider = [](const std::string& name, GeneId id, Genes& genes) {
+                auto draw_gene_slider = [&](const std::string& name, GeneId id, Genes& genes) {
                     float min_v = getGeneMin(id);
                     float max_v = getGeneMax(id);
                     ImGui::PushID(name.c_str());
@@ -729,7 +795,9 @@ void AdvancedSpawner::render(
                     
                     ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
                     ImGui::PushItemWidth(130.0f);
-                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "%.2f");
+                    
+                    // Скрываем текст внутри ползунка
+                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "");
                     ImGui::PopItemWidth();
                     
                     ImGui::SameLine();
@@ -787,6 +855,56 @@ void AdvancedSpawner::render(
         }
 
         ImGui::EndTable(); // Безупречное завершение табличного макета!
+    }
+
+    // Сквозной трекинг транзакций изменений на основе GetActiveID() в самом конце кадра.
+    // Выполняется после всех виджетов, гарантируя 100% точность бэкапов ДО начала правок кадра!
+    ImGuiID current_active_id = ImGui::GetActiveID();
+    if (current_active_id != last_active_id) {
+        if (last_active_id != 0) {
+            // Пользователь закончил редактирование предыдущего элемента (или переключился)
+            // Заносим его бэкап (оригинальное состояние до редактирования) в историю отмены
+            history.push(backup_state);
+        }
+        if (current_active_id != 0) {
+            // Пользователь активировал новый элемент. Сохраняем пре-кадровое состояние ДО изменений в качестве бэкапа
+            backup_state = pre_frame_state;
+        }
+        last_active_id = current_active_id;
+    }
+
+    // Сквозная обработка горячих клавиш отмены/повтора (Ctrl-Z / Ctrl-Y).
+    // Перенесена в самый конец кадра (перед End), чтобы IsWindowFocused гарантированно срабатывал
+    // для любого кликнутого или выделенного элемента внутри окна, включая заголовок и фон!
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+        static bool z_was_down = false;
+        bool z_down = ctrl && ImGui::IsKeyDown(ImGuiKey_Z);
+        if (z_down && !z_was_down) {
+            if (last_active_id != 0) {
+                // Если пользователь находится в процессе редактирования ползунка,
+                // отменяем текущее перетаскивание и возвращаем оригинальный бэкап
+                setSpawnerState(backup_state);
+                last_active_id = 0;
+                ImGui::ClearActiveID(); // Насильно сбрасываем активность ImGui
+            } else {
+                // Обычный откат стабильных сохраненных шагов
+                setSpawnerState(history.undo(getSpawnerState()));
+                backup_state = getSpawnerState();
+                ImGui::ClearActiveID(); // Принудительно очищаем фокус с полей ввода, чтобы они не затирали значение своим буфером
+            }
+        }
+        z_was_down = z_down;
+
+        static bool y_was_down = false;
+        bool y_down = ctrl && ImGui::IsKeyDown(ImGuiKey_Y);
+        if (y_down && !y_was_down) {
+            if (last_active_id == 0) { // Запрещаем повтор во время активного перетаскивания
+                setSpawnerState(history.redo(getSpawnerState()));
+                backup_state = getSpawnerState();
+                ImGui::ClearActiveID(); // Принудительно очищаем фокус
+            }
+        }
+        y_was_down = y_down;
     }
 
     ImGui::End();

@@ -1,7 +1,9 @@
 #include "ConfigWindow.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 
 ConfigWindow::ConfigWindow() {
 }
@@ -13,10 +15,12 @@ void ConfigWindow::drawConfigItem(const std::string& label, float& value, float 
     ImGui::PushID(label.c_str());
     ImGui::TextUnformatted(label.c_str());
     
-    // Выравниваем: ползунок начинается за 245 пикселей от правого края, поле ввода - за 105 пикселей
+    // Align: slider starts at 245px from right, input box at 105px from right
     ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
     ImGui::PushItemWidth(130.0f);
-    ImGui::SliderFloat("##val", &value, min_val, max_v, "%.3f");
+    
+    // Blank format "" hides redundant value text inside slider
+    ImGui::SliderFloat("##val", &value, min_val, max_v, "");
     ImGui::PopItemWidth();
     
     ImGui::SameLine();
@@ -40,7 +44,9 @@ void ConfigWindow::drawConfigItem(const std::string& label, int& value, int min_
     
     ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
     ImGui::PushItemWidth(130.0f);
-    ImGui::SliderInt("##val", &value, min_val, max_v);
+    
+    // Скрываем текст внутри ползунка
+    ImGui::SliderInt("##val", &value, min_val, max_v, "");
     ImGui::PopItemWidth();
     
     ImGui::SameLine();
@@ -63,6 +69,7 @@ void ConfigWindow::drawConfigItem(const std::string& label, bool& value, const s
     ImGui::TextUnformatted(label.c_str());
     ImGui::SameLine(ImGui::GetWindowWidth() - 245.0f);
     ImGui::Checkbox("##val", &value);
+    
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) {
@@ -82,14 +89,22 @@ void ConfigWindow::render(
     if (!initialized) {
         // Копируем текущую активную конфигурацию мира в локальный буфер UI
         ui_config = sim.config;
+        backup_state = ui_config;
+        history.clear();
         initialized = true;
     }
+
+    // Делаем снимок оригинального состояния строго ДО начала каких-либо изменений на текущем кадре
+    WorldConfig pre_frame_state = ui_config;
 
     ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("World Configuration Panel", &show_window, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
+
+    ImGuiIO& io = ImGui::GetIO();
+    bool ctrl = io.KeyCtrl;
 
     // Создаем удобный вертикальный скроллируемый child для настроек
     ImGui::BeginChild("SettingsScrollRegion", ImVec2(0, -95), true);
@@ -228,6 +243,8 @@ void ConfigWindow::render(
         WorldConfig loaded;
         if (loaded.loadFromFile(custom_load_path)) {
             ui_config = loaded;
+            history.push(ui_config); // Заносим новое состояние из файла в историю
+            backup_state = ui_config; // Синхронизируем стабильное состояние
             WorldConfig conf = loaded;
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([&sim, conf]() {
@@ -256,6 +273,56 @@ void ConfigWindow::render(
     ImGui::SameLine();
     if (ImGui::Button("Save As...", ImVec2(100, 25))) {
         ui_config.saveToFile(custom_save_path);
+    }
+
+    // Сквозной трекинг транзакций изменений на основе GetActiveID() в самом конце кадра.
+    // Выполняется после всех виджетов, гарантируя 100% точность бэкапов ДО начала правок кадра!
+    ImGuiID current_active_id = ImGui::GetActiveID();
+    if (current_active_id != last_active_id) {
+        if (last_active_id != 0) {
+            // Пользователь закончил редактирование предыдущего элемента (или переключился)
+            // Заносим его бэкап (оригинальное состояние до редактирования) в историю отмены
+            history.push(backup_state);
+        }
+        if (current_active_id != 0) {
+            // Пользователь активировал новый элемент. Сохраняем пре-кадровое состояние ДО изменений в качестве бэкапа
+            backup_state = pre_frame_state;
+        }
+        last_active_id = current_active_id;
+    }
+
+    // Сквозная обработка горячих клавиш отмены/повтора (Ctrl-Z / Ctrl-Y).
+    // Помещена в самый конец кадра (перед End), чтобы IsWindowFocused гарантированно срабатывал
+    // для любого кликнутого или выделенного элемента внутри окна, включая заголовок и фон!
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+        static bool z_was_down = false;
+        bool z_down = ctrl && ImGui::IsKeyDown(ImGuiKey_Z);
+        if (z_down && !z_was_down) {
+            if (last_active_id != 0) {
+                // Если пользователь находится в процессе редактирования ползунка/текста,
+                // отменяем текущее перетаскивание и возвращаем оригинальный бэкап
+                ui_config = backup_state;
+                last_active_id = 0;
+                ImGui::ClearActiveID(); // Насильно сбрасываем активность ImGui
+            } else {
+                // Обычный откат стабильных сохраненных шагов
+                ui_config = history.undo(ui_config);
+                backup_state = ui_config;
+                ImGui::ClearActiveID(); // Принудительно очищаем фокус с полей ввода, чтобы они не затирали значение своим буфером
+            }
+        }
+        z_was_down = z_down;
+
+        static bool y_was_down = false;
+        bool y_down = ctrl && ImGui::IsKeyDown(ImGuiKey_Y);
+        if (y_down && !y_was_down) {
+            if (last_active_id == 0) { // Запрещаем повтор во время активного перетаскивания
+                ui_config = history.redo(ui_config);
+                backup_state = ui_config;
+                ImGui::ClearActiveID(); // Принудительно очищаем фокус
+            }
+        }
+        y_was_down = y_down;
     }
 
     ImGui::End();

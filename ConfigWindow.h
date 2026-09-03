@@ -1,9 +1,43 @@
 #pragma once
 #include "Simulation.h"
+#include "HistoryStack.h"
+#include "imgui.h"
 #include <mutex>
 #include <queue>
 #include <functional>
 #include <string>
+
+// Поля сравнения для структуры WorldConfig (безопасное посимвольное и строковое сравнение)
+inline bool operator==(const WorldConfig& a, const WorldConfig& b) {
+    return a.grid_width == b.grid_width &&
+           a.grid_height == b.grid_height &&
+           a.initial_animals == b.initial_animals &&
+           a.initial_plants == b.initial_plants &&
+           a.sunlight_base == b.sunlight_base &&
+           a.min_sunlight == b.min_sunlight &&
+           a.max_sunlight == b.max_sunlight &&
+           a.seasons_enabled == b.seasons_enabled &&
+           a.seasons_period == b.seasons_period &&
+           a.fertility_decay == b.fertility_decay &&
+           a.mutation_step == b.mutation_step &&
+           a.replace_factor == b.replace_factor &&
+           a.initial_herbivore_ratio == b.initial_herbivore_ratio &&
+           a.base_max_age == b.base_max_age &&
+           a.maturation_mult == b.maturation_mult &&
+           a.maturation_add == b.maturation_add &&
+           a.lifespan_mult == b.lifespan_mult &&
+           a.coop_mult == b.coop_mult &&
+           a.altruism_threshold == b.altruism_threshold &&
+           a.altruism_parent_threshold == b.altruism_parent_threshold &&
+           a.altruism_parent_reserve == b.altruism_parent_reserve &&
+           a.altruism_transfer_mult == b.altruism_transfer_mult &&
+           a.altruism_target_threshold == b.altruism_target_threshold &&
+           a.child_eff_boost == b.child_eff_boost &&
+           a.drag_mult == b.drag_mult &&
+           a.record_interval == b.record_interval &&
+           a.records_dir == b.records_dir &&
+           a.saves_dir == b.saves_dir;
+}
 
 class ConfigWindow {
 public:
@@ -21,11 +55,16 @@ public:
 private:
     bool initialized = false;
     WorldConfig ui_config;
+    WorldConfig backup_state; // Резервная копия состояния перед началом редактирования
+    ImGuiID last_active_id = 0; // Идентификатор активного виджета ImGui на прошлом кадре
 
     char custom_save_path[128] = "config_custom.json";
     char custom_load_path[128] = "config.json";
 
-    // Хелпер для отрисовки элемента управления с всплывающим подробным описанием
+    // Стек истории Undo/Redo для конфигурации
+    HistoryStack<WorldConfig> history;
+
+    // Хелперы для отрисовки элементов управления с подробным описанием
     void drawConfigItem(const std::string& label, float& value, float min_val, float max_v, const std::string& desc, bool is_float = true);
     void drawConfigItem(const std::string& label, int& value, int min_val, int max_v, const std::string& desc);
     void drawConfigItem(const std::string& label, bool& value, const std::string& desc);
