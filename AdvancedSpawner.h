@@ -82,8 +82,8 @@ private:
     // --- Координаты и Кисти (Brush Settings) ---
     int target_x = 0;
     int target_y = 0;
-    int brush_mode = 0; // 0 = Single Cell, 1 = Circle Area, 2 = Rectangle Area, 3 = Global World
-    float radius = 5.0f;
+    int brush_mode = 1; // 0 = Single Cell, 1 = Circle Area, 2 = Rectangle Area, 3 = Global World
+    float radius = 5.0f; // Переустанавливается на 20% ширины карты при первом рендере (нужен sim.getWidth())
     float rect_width = 10.0f;
     float rect_height = 10.0f;
     float rotation = 0.0f; // В радианах
@@ -123,8 +123,11 @@ private:
 
     // Строка слайдер+числовое поле для одного гена (общая для вкладок Animal и Plant)
     void drawGeneSlider(const std::string& name, GeneId id, Genes& genes);
-    // Статус-строка результата последнего спавна под кнопкой SPAWN на нужной вкладке
-    void drawSpawnStatus(bool is_animal);
+    // Текст результата последнего спавна для нужной вкладки
+    std::string spawnStatusText(bool is_animal) const;
+    // Рисует его поверх только что отрисованной кнопки SPAWN (второй строкой снизу),
+    // а не отдельным виджетом под ней, который обрезался из-за нехватки места
+    void drawSpawnStatusOverlay(bool is_animal);
 
     // --- Стек истории Undo/Redo для спавнера ---
     bool initialized = false;

@@ -6,6 +6,7 @@
 #include <random>
 #include <numeric>
 #include <cmath>
+#include <cstdio>
 #include <algorithm>
 
 AdvancedSpawner::AdvancedSpawner() {
@@ -462,24 +463,41 @@ void AdvancedSpawner::drawGeneSlider(const std::string& name, GeneId id, Genes& 
     ImGui::PopID();
 }
 
-void AdvancedSpawner::drawSpawnStatus(bool is_animal) {
+std::string AdvancedSpawner::spawnStatusText(bool is_animal) const {
     // Статус относится к последнему запущенному спавну - на другой вкладке его не показываем,
     // иначе результат спавна животных выглядел бы отчётом о спавне растений и наоборот
-    if (last_spawn_was_animal != is_animal) return;
+    if (last_spawn_was_animal != is_animal) return "";
 
     int res = last_spawn_result.load();
-    if (res == SPAWN_RESULT_IDLE) return;
+    if (res == SPAWN_RESULT_IDLE) return "";
+    if (res == SPAWN_RESULT_PENDING) return "Spawning...";
 
-    if (res == SPAWN_RESULT_PENDING) {
-        ImGui::TextDisabled("Spawning...");
-        return;
-    }
-
+    char buf[96];
     if (res < last_spawn_requested) {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Placed %d / %d (some cells were occupied - enable Overwrite to fill them)", res, last_spawn_requested);
+        snprintf(buf, sizeof(buf), "Placed %d / %d (cells occupied)", res, last_spawn_requested);
     } else {
-        ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), "Placed %d / %d organisms", res, last_spawn_requested);
+        snprintf(buf, sizeof(buf), "Placed %d / %d organisms", res, last_spawn_requested);
     }
+    return buf;
+}
+
+void AdvancedSpawner::drawSpawnStatusOverlay(bool is_animal) {
+    std::string status = spawnStatusText(is_animal);
+    if (status.empty()) return;
+
+    // ImGui::GetItemRect* берёт прямоугольник последнего отрисованного виджета -
+    // здесь это ровно только что нарисованная кнопка SPAWN
+    ImVec2 btn_min = ImGui::GetItemRectMin();
+    ImVec2 btn_max = ImGui::GetItemRectMax();
+    ImVec2 text_size = ImGui::CalcTextSize(status.c_str());
+    ImVec2 text_pos(
+        btn_min.x + (btn_max.x - btn_min.x - text_size.x) * 0.5f,
+        btn_max.y - text_size.y - 4.0f
+    );
+
+    // Красный - хорошо читается поверх синего фона обеих кнопок Spawn и явно
+    // выделяется на фоне белого заголовка кнопки строкой выше
+    ImGui::GetWindowDrawList()->AddText(text_pos, IM_COL32(255, 70, 70, 255), status.c_str());
 }
 
 void AdvancedSpawner::updateRadarPreview(const Simulation& sim, bool is_animal) {
@@ -545,10 +563,18 @@ void AdvancedSpawner::render(
     if (!show_window) return;
 
     if (!initialized) {
+        // Радиус круговой кисти по умолчанию - 20% ширины карты, а не фиксированное число
+        // клеток, иначе на большой карте (например 500x500 из config.json) кисть по
+        // умолчанию покрывала бы ничтожную долю мира
+        radius = std::max(1.0f, sim.getWidth() * 0.2f);
         backup_state = getSpawnerState();
         history.clear();
         initialized = true;
     }
+
+    // Круг не может быть шире самой карты по меньшей стороне (иначе тороидальные копии
+    // кисти начинают перекрывать друг друга ещё до реального охвата всего мира)
+    float max_radius = std::max(1.0f, std::min(sim.getWidth(), sim.getHeight()) * 0.5f);
 
     // Делаем снимок оригинального состояния строго ДО начала каких-либо изменений на текущем кадре
     SpawnerState pre_frame_state = getSpawnerState();
@@ -574,174 +600,19 @@ void AdvancedSpawner::render(
         ImGui::TableNextRow();
 
         // ==========================================================
-        // ЛЕВАЯ КОЛОНКА (Столбец 0): МИНИ-КАРТА И КИСТИ
-        // ==========================================================
-        ImGui::TableSetColumnIndex(0);
-
-        ImGui::Text("Position & Area Selection:");
-        ImGui::Separator();
-
-        ImVec2 map_size(256, 256);
-        ImVec2 map_pos_min = ImGui::GetCursorScreenPos();
-        
-        // Рисуем текстуру мира
-        ImGui::Image((void*)(intptr_t)gridTexture, map_size);
-
-        ImDrawList* draw_list = ImGui::GetWindowDrawList();
-
-        // Считываем мышь на мини-карте
-        if (ImGui::IsItemHovered()) {
-            ImVec2 mouse_pos = ImGui::GetMousePos();
-            float norm_x = (mouse_pos.x - map_pos_min.x) / map_size.x;
-            float norm_y = (mouse_pos.y - map_pos_min.y) / map_size.y;
-            
-            int cell_x = std::clamp(static_cast<int>(norm_x * sim.getWidth()), 0, sim.getWidth() - 1);
-            int cell_y = std::clamp(static_cast<int>(norm_y * sim.getHeight()), 0, sim.getHeight() - 1);
-
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                // Начало жеста клика/перетаскивания - фиксируем состояние ДО правки,
-                // чтобы весь жест целиком (а не каждый его кадр) стал одним шагом Undo
-                if (!map_target_dragging) {
-                    map_target_drag_backup = pre_frame_state;
-                    map_target_dragging = true;
-                }
-                target_x = cell_x;
-                target_y = cell_y;
-            }
-
-            // Обработка прокрутки колесика для изменения кисти.
-            // Тоже не идёт через виджет ImGui, поэтому фиксируем шаг истории вручную,
-            // сравнивая состояние до/после - иначе Ctrl+Z не видит эти изменения вовсе
-            float wheel = ImGui::GetIO().MouseWheel;
-            if (wheel != 0.0f) {
-                SpawnerState before_wheel = getSpawnerState();
-                if (ImGui::GetIO().KeyCtrl) {
-                    if (brush_mode == 2) { // Вращение прямоугольника
-                        rotation += wheel * 0.1f;
-                        if (rotation > 3.14159265f) rotation -= 2.0f * 3.14159265f;
-                        if (rotation < -3.14159265f) rotation += 2.0f * 3.14159265f;
-                    }
-                } else if (ImGui::GetIO().KeyShift) {
-                    if (brush_mode == 2) { // Высота прямоугольника
-                        rect_height = std::clamp(rect_height + wheel, 1.0f, 100.0f);
-                    }
-                } else {
-                    if (brush_mode == 1) { // : Радиус круга
-                        radius = std::clamp(radius + wheel, 1.0f, 50.0f);
-                    } else if (brush_mode == 2) { // Ширина прямоугольника
-                        rect_width = std::clamp(rect_width + wheel, 1.0f, 100.0f);
-                    }
-                }
-                if (!(getSpawnerState() == before_wheel)) {
-                    history.push(before_wheel);
-                }
-            }
-        }
-
-        // Координаты прицела в пикселях мини-карты
-        float target_pixel_x = map_pos_min.x + (static_cast<float>(target_x) / sim.getWidth()) * map_size.x;
-        float target_pixel_y = map_pos_min.y + (static_cast<float>(target_y) / sim.getHeight()) * map_size.y;
-
-        // Рисуем перекрестие через всю карту
-        draw_list->AddLine(ImVec2(map_pos_min.x, target_pixel_y), ImVec2(map_pos_min.x + map_size.x, target_pixel_y), IM_COL32(0, 255, 255, 120), 1.0f);
-        draw_list->AddLine(ImVec2(target_pixel_x, map_pos_min.y), ImVec2(target_pixel_x, map_pos_min.y + map_size.y), IM_COL32(0, 255, 255, 120), 1.0f);
-
-        float cell_w = map_size.x / sim.getWidth();
-        float cell_h = map_size.y / sim.getHeight();
-
-        // Отрисовка контуров кисти (с тороидальным дублированием)
-        if (brush_mode == 0) { // Single Cell
-            draw_list->AddRect(
-                ImVec2(target_pixel_x, target_pixel_y),
-                ImVec2(target_pixel_x + cell_w, target_pixel_y + cell_h),
-                IM_COL32(0, 255, 255, 255), 0.0f, 0, 2.0f
-            );
-        } 
-        else if (brush_mode == 1) { // Circle
-            float screen_r = radius * cell_w;
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    uint32_t col = (dx == 0 && dy == 0) ? IM_COL32(0, 255, 255, 255) : IM_COL32(0, 255, 255, 100);
-                    float thickness = (dx == 0 && dy == 0) ? 2.0f : 1.0f;
-                    draw_list->AddCircle(
-                        ImVec2(target_pixel_x + dx * map_size.x, target_pixel_y + dy * map_size.y),
-                        screen_r, col, 32, thickness
-                    );
-                }
-            }
-        } 
-        else if (brush_mode == 2) { // Rectangle
-            float w_half = rect_width * 0.5f;
-            float h_half = rect_height * 0.5f;
-            ImVec2 corners[4] = {
-                ImVec2(-w_half, -h_half),
-                ImVec2(w_half, -h_half),
-                ImVec2(w_half, h_half),
-                ImVec2(-w_half, h_half)
-            };
-
-            auto getRotated = [&](ImVec2 local_c, float ox, float oy) -> ImVec2 {
-                float rx = local_c.x * std::cos(rotation) - local_c.y * std::sin(rotation);
-                float ry = local_c.x * std::sin(rotation) + local_c.y * std::cos(rotation);
-                return ImVec2(target_pixel_x + rx * cell_w + ox, target_pixel_y + ry * cell_h + oy);
-            };
-
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    uint32_t col = (dx == 0 && dy == 0) ? IM_COL32(0, 255, 255, 255) : IM_COL32(0, 255, 255, 100);
-                    float thickness = (dx == 0 && dy == 0) ? 2.0f : 1.0f;
-                    float ox = dx * map_size.x;
-                    float oy = dy * map_size.y;
-
-                    ImVec2 sc1 = getRotated(corners[0], ox, oy);
-                    ImVec2 sc2 = getRotated(corners[1], ox, oy);
-                    ImVec2 sc3 = getRotated(corners[2], ox, oy);
-                    ImVec2 sc4 = getRotated(corners[3], ox, oy);
-
-                    draw_list->AddLine(sc1, sc2, col, thickness);
-                    draw_list->AddLine(sc2, sc3, col, thickness);
-                    draw_list->AddLine(sc3, sc4, col, thickness);
-                    draw_list->AddLine(sc4, sc1, col, thickness);
-                }
-            }
-        }
-
-        // Контролы под картой
-        ImGui::PushItemWidth(100);
-        ImGui::DragInt("Coord X", &target_x, 0.5f, 0, sim.getWidth() - 1);
-        ImGui::SameLine();
-        ImGui::DragInt("Coord Y", &target_y, 0.5f, 0, sim.getHeight() - 1);
-        ImGui::PopItemWidth();
-
-        const char* brush_types[] = { "Single Cell", "Circle Area", "Rectangle Area", "Global World" };
-        ImGui::Combo("Brush Mode", &brush_mode, brush_types, IM_ARRAYSIZE(brush_types));
-
-        if (brush_mode == 1) {
-            ImGui::SliderFloat("Radius", &radius, 1.0f, 50.0f, "%.1f cells");
-        } else if (brush_mode == 2) {
-            ImGui::SliderFloat("Width", &rect_width, 1.0f, 100.0f, "%.1f");
-            ImGui::SliderFloat("Height", &rect_height, 1.0f, 100.0f, "%.1f");
-            ImGui::SliderAngle("Rotation", &rotation, -180.0f, 180.0f);
-            ImGui::TextDisabled("Scroll: Width | Shift+Scroll: Height | Ctrl+Scroll: Rotate");
-        }
-
-        ImGui::Separator();
-        ImGui::Text("Placement options:");
-        ImGui::SliderInt("Quantity", &spawn_quantity, 1, 1000);
-
-        const char* dist_modes[] = { "Uniform Scatter (Even)", "Dense Cluster (Gaussian)" };
-        ImGui::Combo("Layout Style", &distribution_mode, dist_modes, IM_ARRAYSIZE(dist_modes));
-
-        ImGui::Checkbox("Overwrite existing organisms", &overwrite_existing);
-
-        // ==========================================================
-        // ПРАВАЯ КОЛОНКА (Столбец 1): НАСТРОЙКИ ГЕНЕТИКИ, ПРЕСЕТЫ И ТАБЫ
+        // ПРАВАЯ КОЛОНКА (Столбец 1): НАСТРОЙКИ ГЕНЕТИКИ, ПРЕСЕТЫ И ТАБЫ.
+        // Рендерится ПЕРВОЙ, чтобы к моменту отрисовки левой колонки уже знать,
+        // какая вкладка (Animal/Plant) активна - для радар-диаграммы там внизу.
         // ==========================================================
         ImGui::TableSetColumnIndex(1);
+
+        // Ровно один из двух табов активен и выставит своё значение ниже в этом же кадре.
+        bool active_tab_is_animal = true;
 
         if (ImGui::BeginTabBar("SpawnerTabs")) {
             // --- ВКЛАДКА ЖИВОТНЫХ ---
             if (ImGui::BeginTabItem("Animals Spawner")) {
+                active_tab_is_animal = true;
                 // Заворачиваем весь контент настройки во вместительный скроллируемый child-фрейм
                 ImGui::BeginChild("AnimalGeneticsScroll", ImVec2(0, -45), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
@@ -855,30 +726,30 @@ void AdvancedSpawner::render(
                     }
                 }
 
-                ImGui::Separator();
-
-                // Рендер Радарной диаграммы
-                ImGui::Text("Expected Genetic Footprint:");
-                updateRadarPreview(sim, true);
-
                 ImGui::EndChild(); // Закрываем AnimalGeneticsScroll
 
                 ImGui::Separator();
-                
-                // КНОПКА СПАВНА (Жёстко закреплена внизу вкладки и никогда не уплывает)
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.6f, 0.4f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.8f, 0.5f, 1.0f));
-                if (ImGui::Button("SPAWN CUSTOM ANIMALS", ImVec2(-1, 35))) {
+
+                // КНОПКА СПАВНА (Жёстко закреплена внизу вкладки и никогда не уплывает).
+                // Тот же синий тон, что и у кнопки растений - единый акцент для Spawn на
+                // обеих вкладках; статус последнего спавна дорисовывается прямо поверх
+                // кнопки второй строкой (см. ниже), а не отдельным виджетом под ней -
+                // тот обрезался, т.к. под кнопкой не было зарезервировано места
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.32f, 0.45f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.42f, 0.55f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                if (ImGui::Button("SPAWN CUSTOM ANIMALS", ImVec2(-1, 44))) {
                     generateSpawns(sim, actionQueue, actionMutex, true);
                 }
-                ImGui::PopStyleColor(2);
-                drawSpawnStatus(true);
+                ImGui::PopStyleColor(3);
+                drawSpawnStatusOverlay(true);
 
                 ImGui::EndTabItem();
             }
 
             // --- ВКЛАДКА РАСТЕНИЙ ---
             if (ImGui::BeginTabItem("Plants Spawner")) {
+                active_tab_is_animal = false;
                 // Заворачиваем весь контент настройки во вместительный скроллируемый child-фрейм
                 ImGui::BeginChild("PlantGeneticsScroll", ImVec2(0, -45), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
@@ -932,29 +803,213 @@ void AdvancedSpawner::render(
                     ImGui::Combo("Mutation Curve", &plant_distribution_type, var_types, IM_ARRAYSIZE(var_types));
                 }
 
-                ImGui::Separator();
-
-                // Рендер Радарной диаграммы
-                ImGui::Text("Expected Genetic Footprint:");
-                updateRadarPreview(sim, false);
-
                 ImGui::EndChild(); // Закрываем PlantGeneticsScroll
 
                 ImGui::Separator();
 
-                // КНОПКА СПАВНА РАСТЕНИЙ (Жёстко закреплена внизу вкладки и никогда не уплывает)
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.5f, 0.7f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.7f, 0.9f, 1.0f));
-                if (ImGui::Button("SPAWN CUSTOM PLANTS", ImVec2(-1, 35))) {
+                // КНОПКА СПАВНА РАСТЕНИЙ (Жёстко закреплена внизу вкладки и никогда не уплывает).
+                // См. комментарий у кнопки животных про статус поверх кнопки
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.32f, 0.45f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.42f, 0.55f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                if (ImGui::Button("SPAWN CUSTOM PLANTS", ImVec2(-1, 44))) {
                     generateSpawns(sim, actionQueue, actionMutex, false);
                 }
-                ImGui::PopStyleColor(2);
-                drawSpawnStatus(false);
+                ImGui::PopStyleColor(3);
+                drawSpawnStatusOverlay(false);
 
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
         }
+
+        // ==========================================================
+        // ЛЕВАЯ КОЛОНКА (Столбец 0): МИНИ-КАРТА, КИСТИ И РАДАР-ДИАГРАММА.
+        // Один непрерывный проход по колонке - ImGui::TableSetColumnIndex сбрасывает
+        // курсор в начало столбца при каждом обращении, поэтому радар-диаграмма
+        // раньше (при повторном заходе в колонку 0) наслаивалась поверх карты.
+        // ==========================================================
+        ImGui::TableSetColumnIndex(0);
+
+        ImGui::Text("Position & Area Selection:");
+        ImGui::Separator();
+
+        ImVec2 map_size(256, 256);
+        ImVec2 map_pos_min = ImGui::GetCursorScreenPos();
+        
+        // Рисуем текстуру мира
+        ImGui::Image((void*)(intptr_t)gridTexture, map_size);
+
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+
+        // Считываем мышь на мини-карте
+        if (ImGui::IsItemHovered()) {
+            ImVec2 mouse_pos = ImGui::GetMousePos();
+            float norm_x = (mouse_pos.x - map_pos_min.x) / map_size.x;
+            float norm_y = (mouse_pos.y - map_pos_min.y) / map_size.y;
+            
+            int cell_x = std::clamp(static_cast<int>(norm_x * sim.getWidth()), 0, sim.getWidth() - 1);
+            int cell_y = std::clamp(static_cast<int>(norm_y * sim.getHeight()), 0, sim.getHeight() - 1);
+
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                // Начало жеста клика/перетаскивания - фиксируем состояние ДО правки,
+                // чтобы весь жест целиком (а не каждый его кадр) стал одним шагом Undo
+                if (!map_target_dragging) {
+                    map_target_drag_backup = pre_frame_state;
+                    map_target_dragging = true;
+                }
+                target_x = cell_x;
+                target_y = cell_y;
+            }
+
+            // Обработка прокрутки колесика для изменения кисти.
+            // Тоже не идёт через виджет ImGui, поэтому фиксируем шаг истории вручную,
+            // сравнивая состояние до/после - иначе Ctrl+Z не видит эти изменения вовсе
+            float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel != 0.0f) {
+                SpawnerState before_wheel = getSpawnerState();
+                if (ImGui::GetIO().KeyCtrl) {
+                    if (brush_mode == 2) { // Вращение прямоугольника
+                        rotation += wheel * 0.1f;
+                        if (rotation > 3.14159265f) rotation -= 2.0f * 3.14159265f;
+                        if (rotation < -3.14159265f) rotation += 2.0f * 3.14159265f;
+                    }
+                } else if (ImGui::GetIO().KeyShift) {
+                    if (brush_mode == 2) { // Высота прямоугольника
+                        rect_height = std::clamp(rect_height + wheel, 1.0f, 100.0f);
+                    }
+                } else {
+                    if (brush_mode == 1) { // : Радиус круга
+                        radius = std::clamp(radius + wheel, 1.0f, max_radius);
+                    } else if (brush_mode == 2) { // Ширина прямоугольника
+                        rect_width = std::clamp(rect_width + wheel, 1.0f, 100.0f);
+                    }
+                }
+                if (!(getSpawnerState() == before_wheel)) {
+                    history.push(before_wheel);
+                }
+            }
+        }
+
+        // Координаты прицела в пикселях мини-карты
+        float target_pixel_x = map_pos_min.x + (static_cast<float>(target_x) / sim.getWidth()) * map_size.x;
+        float target_pixel_y = map_pos_min.y + (static_cast<float>(target_y) / sim.getHeight()) * map_size.y;
+
+        // Контрастный маркер: ядовитая розовая линия поверх чёрного "гало" почти той же
+        // толщины - в отличие от одноцветного оверлея, это остаётся видимым на любом фоне
+        // мини-карты (зелень растений, синева воды/тепловых карт, тёмный грунт и т.д.)
+        const uint32_t BRUSH_COLOR_MAIN = IM_COL32(255, 32, 220, 255);
+        const uint32_t BRUSH_COLOR_GHOST = IM_COL32(255, 32, 220, 140);
+        const uint32_t BRUSH_COLOR_HALO = IM_COL32(0, 0, 0, 200);
+        auto drawContrastLine = [&](ImVec2 a, ImVec2 b, uint32_t col, float thickness) {
+            draw_list->AddLine(a, b, BRUSH_COLOR_HALO, thickness + 2.0f);
+            draw_list->AddLine(a, b, col, thickness);
+        };
+        auto drawContrastCircle = [&](ImVec2 center, float r, uint32_t col, float thickness) {
+            draw_list->AddCircle(center, r, BRUSH_COLOR_HALO, 32, thickness + 2.0f);
+            draw_list->AddCircle(center, r, col, 32, thickness);
+        };
+        auto drawContrastRect = [&](ImVec2 a, ImVec2 b, uint32_t col, float thickness) {
+            draw_list->AddRect(a, b, BRUSH_COLOR_HALO, 0.0f, 0, thickness + 2.0f);
+            draw_list->AddRect(a, b, col, 0.0f, 0, thickness);
+        };
+
+        // Рисуем перекрестие через всю карту
+        drawContrastLine(ImVec2(map_pos_min.x, target_pixel_y), ImVec2(map_pos_min.x + map_size.x, target_pixel_y), BRUSH_COLOR_GHOST, 1.0f);
+        drawContrastLine(ImVec2(target_pixel_x, map_pos_min.y), ImVec2(target_pixel_x, map_pos_min.y + map_size.y), BRUSH_COLOR_GHOST, 1.0f);
+
+        float cell_w = map_size.x / sim.getWidth();
+        float cell_h = map_size.y / sim.getHeight();
+
+        // Отрисовка контуров кисти (с тороидальным дублированием)
+        if (brush_mode == 0) { // Single Cell
+            drawContrastRect(
+                ImVec2(target_pixel_x, target_pixel_y),
+                ImVec2(target_pixel_x + cell_w, target_pixel_y + cell_h),
+                BRUSH_COLOR_MAIN, 2.0f
+            );
+        }
+        else if (brush_mode == 1) { // Circle
+            float screen_r = radius * cell_w;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    uint32_t col = (dx == 0 && dy == 0) ? BRUSH_COLOR_MAIN : BRUSH_COLOR_GHOST;
+                    float thickness = (dx == 0 && dy == 0) ? 2.0f : 1.0f;
+                    drawContrastCircle(
+                        ImVec2(target_pixel_x + dx * map_size.x, target_pixel_y + dy * map_size.y),
+                        screen_r, col, thickness
+                    );
+                }
+            }
+        }
+        else if (brush_mode == 2) { // Rectangle
+            float w_half = rect_width * 0.5f;
+            float h_half = rect_height * 0.5f;
+            ImVec2 corners[4] = {
+                ImVec2(-w_half, -h_half),
+                ImVec2(w_half, -h_half),
+                ImVec2(w_half, h_half),
+                ImVec2(-w_half, h_half)
+            };
+
+            auto getRotated = [&](ImVec2 local_c, float ox, float oy) -> ImVec2 {
+                float rx = local_c.x * std::cos(rotation) - local_c.y * std::sin(rotation);
+                float ry = local_c.x * std::sin(rotation) + local_c.y * std::cos(rotation);
+                return ImVec2(target_pixel_x + rx * cell_w + ox, target_pixel_y + ry * cell_h + oy);
+            };
+
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    uint32_t col = (dx == 0 && dy == 0) ? BRUSH_COLOR_MAIN : BRUSH_COLOR_GHOST;
+                    float thickness = (dx == 0 && dy == 0) ? 2.0f : 1.0f;
+                    float ox = dx * map_size.x;
+                    float oy = dy * map_size.y;
+
+                    ImVec2 sc1 = getRotated(corners[0], ox, oy);
+                    ImVec2 sc2 = getRotated(corners[1], ox, oy);
+                    ImVec2 sc3 = getRotated(corners[2], ox, oy);
+                    ImVec2 sc4 = getRotated(corners[3], ox, oy);
+
+                    drawContrastLine(sc1, sc2, col, thickness);
+                    drawContrastLine(sc2, sc3, col, thickness);
+                    drawContrastLine(sc3, sc4, col, thickness);
+                    drawContrastLine(sc4, sc1, col, thickness);
+                }
+            }
+        }
+
+        // Контролы под картой
+        ImGui::PushItemWidth(100);
+        ImGui::DragInt("Coord X", &target_x, 0.5f, 0, sim.getWidth() - 1);
+        ImGui::SameLine();
+        ImGui::DragInt("Coord Y", &target_y, 0.5f, 0, sim.getHeight() - 1);
+        ImGui::PopItemWidth();
+
+        const char* brush_types[] = { "Single Cell", "Circle Area", "Rectangle Area", "Global World" };
+        ImGui::Combo("Brush Mode", &brush_mode, brush_types, IM_ARRAYSIZE(brush_types));
+
+        if (brush_mode == 1) {
+            ImGui::SliderFloat("Radius", &radius, 1.0f, max_radius, "%.1f cells");
+            ImGui::TextDisabled("Scroll: Radius");
+        } else if (brush_mode == 2) {
+            ImGui::SliderFloat("Width", &rect_width, 1.0f, 100.0f, "%.1f");
+            ImGui::SliderFloat("Height", &rect_height, 1.0f, 100.0f, "%.1f");
+            ImGui::SliderAngle("Rotation", &rotation, -180.0f, 180.0f);
+            ImGui::TextDisabled("Scroll: Width | Shift+Scroll: Height | Ctrl+Scroll: Rotate");
+        }
+
+        ImGui::Separator();
+        ImGui::Text("Placement options:");
+        ImGui::SliderInt("Quantity", &spawn_quantity, 1, 1000);
+
+        const char* dist_modes[] = { "Uniform Scatter (Even)", "Dense Cluster (Gaussian)" };
+        ImGui::Combo("Layout Style", &distribution_mode, dist_modes, IM_ARRAYSIZE(dist_modes));
+
+        ImGui::Checkbox("Overwrite existing organisms", &overwrite_existing);
+
+        ImGui::Separator();
+        ImGui::Text("Expected Genetic Footprint:");
+        updateRadarPreview(sim, active_tab_is_animal);
 
         ImGui::EndTable(); // Безупречное завершение табличного макета!
     }
