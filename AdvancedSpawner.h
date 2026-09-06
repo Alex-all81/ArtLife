@@ -3,6 +3,7 @@
 #include "GeneRadarChart.h"
 #include "HistoryStack.h"
 #include "imgui.h"
+#include <atomic>
 #include <mutex>
 #include <queue>
 #include <functional>
@@ -106,13 +107,24 @@ private:
     int plant_density_variance = 3;
 
     // --- Пользовательские Пресеты (Presets Logic) ---
-    std::vector<std::string> preset_names;
-    int current_preset_idx = 0;
+    // Раздельные списки/индексы для животных и растений: пресеты хранятся в одном
+    // presets.json, но должны фильтроваться по типу, иначе вкладка одного типа
+    // может незаметно применить пресет другого типа к скрытому набору генов.
+    std::vector<std::string> preset_names_animal;
+    std::vector<std::string> preset_names_plant;
+    int current_preset_idx_animal = 0;
+    int current_preset_idx_plant = 0;
     char save_preset_name_buf[64] = "";
     
     void loadPresets();
     void savePreset(const std::string& name, bool is_animal);
     void applyPreset(const std::string& name);
+    void deletePreset(const std::string& name, bool is_animal);
+
+    // Строка слайдер+числовое поле для одного гена (общая для вкладок Animal и Plant)
+    void drawGeneSlider(const std::string& name, GeneId id, Genes& genes);
+    // Статус-строка результата последнего спавна под кнопкой SPAWN на нужной вкладке
+    void drawSpawnStatus(bool is_animal);
 
     // --- Стек истории Undo/Redo для спавнера ---
     bool initialized = false;
@@ -120,12 +132,25 @@ private:
     SpawnerState backup_state; // Резервная копия состояния перед редактированием
     ImGuiID last_active_id = 0; // Идентификатор активного виджета ImGui на прошлом кадре
 
+    // Клик-перетаскивание прицела по мини-карте не идёт через обычный виджет ImGui,
+    // поэтому границы жеста (начало/конец) для Undo/Redo отслеживаются вручную.
+    bool map_target_dragging = false;
+    SpawnerState map_target_drag_backup;
+
     SpawnerState getSpawnerState() const;
     void setSpawnerState(const SpawnerState& s);
 
     // --- Виджет Лепестковой диаграммы для превью ---
     GeneRadarChart preview_chart;
     void updateRadarPreview(const Simulation& sim, bool is_animal);
+
+    // --- Обратная связь о результате последнего спавна (заполняется из очереди actionQueue,
+    // читается из GUI-потока в render(), поэтому храним атомарно) ---
+    static constexpr int SPAWN_RESULT_IDLE = -2;
+    static constexpr int SPAWN_RESULT_PENDING = -1;
+    std::atomic<int> last_spawn_result{SPAWN_RESULT_IDLE};
+    int last_spawn_requested = 0;
+    bool last_spawn_was_animal = true;
 
     // --- Помощники математических расчетов ---
     std::vector<int> collectBrushCells(int width, int height) const;

@@ -94,8 +94,10 @@ void AdvancedSpawner::setSpawnerState(const SpawnerState& s) {
 }
 
 void AdvancedSpawner::loadPresets() {
-    preset_names.clear();
-    preset_names.push_back("Custom (No Preset)");
+    preset_names_animal.clear();
+    preset_names_plant.clear();
+    preset_names_animal.push_back("Custom (No Preset)");
+    preset_names_plant.push_back("Custom (No Preset)");
 
     std::ifstream f("presets.json");
     if (!f.is_open()) return;
@@ -104,7 +106,8 @@ void AdvancedSpawner::loadPresets() {
         nlohmann::json j;
         f >> j;
         for (auto& el : j.items()) {
-            preset_names.push_back(el.key());
+            bool is_animal = el.value().value("is_animal", true);
+            (is_animal ? preset_names_animal : preset_names_plant).push_back(el.key());
         }
     } catch (...) {}
 }
@@ -151,10 +154,12 @@ void AdvancedSpawner::savePreset(const std::string& name, bool is_animal) {
 
     loadPresets();
 
-    // Выбираем созданный пресет в выпадающем списке
-    for (size_t i = 0; i < preset_names.size(); ++i) {
-        if (preset_names[i] == name) {
-            current_preset_idx = static_cast<int>(i);
+    // Выбираем созданный пресет в выпадающем списке того же типа
+    std::vector<std::string>& names = is_animal ? preset_names_animal : preset_names_plant;
+    int& idx = is_animal ? current_preset_idx_animal : current_preset_idx_plant;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (names[i] == name) {
+            idx = static_cast<int>(i);
             break;
         }
     }
@@ -191,6 +196,30 @@ void AdvancedSpawner::applyPreset(const std::string& name) {
             }
         }
     } catch (...) {}
+}
+
+void AdvancedSpawner::deletePreset(const std::string& name, bool is_animal) {
+    if (name.empty() || name == "Custom (No Preset)") return;
+
+    nlohmann::json j;
+    std::ifstream f_in("presets.json");
+    if (f_in.is_open()) {
+        try {
+            f_in >> j;
+        } catch (...) {}
+        f_in.close();
+    }
+
+    j.erase(name);
+
+    std::ofstream f_out("presets.json");
+    if (f_out.is_open()) {
+        f_out << j.dump(4);
+    }
+
+    loadPresets();
+
+    (is_animal ? current_preset_idx_animal : current_preset_idx_plant) = 0; // Назад к "Custom"
 }
 
 std::vector<int> AdvancedSpawner::collectBrushCells(int width, int height) const {
@@ -267,25 +296,54 @@ void AdvancedSpawner::generateSpawns(
     int p_density = plant_density_per_cell;
     int p_variance = plant_density_variance;
 
+    // Кисть и цель тоже снимаем по значению ДО постановки в очередь: колбэк может
+    // выполниться на другом тике/потоке уже после того, как пользователь подвинет
+    // слайдер брюша или кликнет по другой точке карты - захват `this` читал бы уже
+    // изменившиеся живые поля вместо параметров, с которыми пользователь нажал Spawn.
+    int c_target_x = target_x;
+    int c_target_y = target_y;
+    int c_brush_mode = brush_mode;
+    float c_radius = radius;
+    float c_rotation = rotation;
+    float c_rect_width = rect_width;
+    float c_rect_height = rect_height;
+
+    // Публикуем результат спавна для статус-строки в render(): запрос "в полёте",
+    // пока лямбда не отработает в очереди симуляции
+    last_spawn_requested = count;
+    last_spawn_was_animal = is_animal;
+    last_spawn_result.store(SPAWN_RESULT_PENDING);
+    std::atomic<int>* result_out = &last_spawn_result;
+
     // Создаем единственный безопасный лямбда-коллбек для выполнения в ядре симуляции
     std::lock_guard<std::mutex> lock(actionMutex);
-    actionQueue.push([&sim, candidates, count, is_dense, overwrite, base_genes, enable_var, var_spread, var_type, p_density, p_variance, is_animal, this]() {
+    actionQueue.push([&sim, candidates, count, is_dense, overwrite, base_genes, enable_var, var_spread, var_type,
+                       p_density, p_variance, is_animal, result_out,
+                       c_target_x, c_target_y, c_brush_mode, c_radius, c_rotation, c_rect_width, c_rect_height]() {
         std::mt19937 rng(std::random_device{}());
+        int placed = 0; // Сколько организмов реально попало в клетки (а не пропущено из-за занятости)
 
         auto mutate_genes_fn = [&](const Genes& base) -> Genes {
             if (!enable_var || var_spread <= 0.0f) return base;
             Genes mutated = base;
             for (int g_idx = 0; g_idx < static_cast<int>(GeneId::Count); ++g_idx) {
                 GeneId id = static_cast<GeneId>(g_idx);
+                float min_v = getGeneMin(id);
+                float max_v = getGeneMax(id);
+                // var_spread - это доля от диапазона гена, а не абсолютное значение.
+                // Иначе один и тот же spread=0.15 сильно раскидывает гены с диапазоном
+                // 0..1 (Sight, Smell, DietBias...), но почти незаметен на Size (0.1..10) -
+                // тот же 0.15 составляет там лишь ~1.5% диапазона.
+                float scaled_spread = var_spread * (max_v - min_v);
                 float val = base[id];
                 if (var_type == 0) { // Uniform
-                    float offset = ((float)rng() / rng.max() * 2.0f - 1.0f) * var_spread;
+                    float offset = ((float)rng() / rng.max() * 2.0f - 1.0f) * scaled_spread;
                     val += offset;
                 } else { // Gaussian
-                    std::normal_distribution<float> dist(0.0f, var_spread * 0.5f);
+                    std::normal_distribution<float> dist(0.0f, scaled_spread * 0.5f);
                     val += dist(rng);
                 }
-                mutated[id] = std::clamp(val, getGeneMin(id), getGeneMax(id));
+                mutated[id] = std::clamp(val, min_v, max_v);
             }
             return mutated;
         };
@@ -294,12 +352,12 @@ void AdvancedSpawner::generateSpawns(
             // Режим "Dense Cluster": гауссово распределение координат спавна вокруг центра
             int width = sim.getWidth();
             int height = sim.getHeight();
-            float sigma = (brush_mode == 1) ? radius / 3.0f : std::max(rect_width, rect_height) / 3.0f;
+            float sigma = (c_brush_mode == 1) ? c_radius / 3.0f : std::max(c_rect_width, c_rect_height) / 3.0f;
             std::normal_distribution<float> coord_dist(0.0f, sigma);
 
             for (int i = 0; i < count; ++i) {
                 // Пытаемся сгенерировать точку внутри нашей кисти
-                int gx = target_x, gy = target_y;
+                int gx = c_target_x, gy = c_target_y;
                 int retries = 10;
                 bool valid = false;
 
@@ -308,18 +366,18 @@ void AdvancedSpawner::generateSpawns(
                     float dy = coord_dist(rng);
 
                     // Если прямоугольная кисть - поворачиваем вектор для фильтрации формы
-                    if (brush_mode == 2) {
-                        float cos_r = std::cos(-rotation);
-                        float sin_r = std::sin(-rotation);
+                    if (c_brush_mode == 2) {
+                        float cos_r = std::cos(-c_rotation);
+                        float sin_r = std::sin(-c_rotation);
                         float rx = dx * cos_r - dy * sin_r;
                         float ry = dx * sin_r + dy * cos_r;
-                        if (std::abs(rx) > rect_width * 0.5f || std::abs(ry) > rect_height * 0.5f) continue;
-                    } else if (brush_mode == 1) { // Круг
-                        if (dx*dx + dy*dy > radius * radius) continue;
+                        if (std::abs(rx) > c_rect_width * 0.5f || std::abs(ry) > c_rect_height * 0.5f) continue;
+                    } else if (c_brush_mode == 1) { // Круг
+                        if (dx*dx + dy*dy > c_radius * c_radius) continue;
                     }
 
-                    gx = (target_x + static_cast<int>(std::round(dx))) % width; if (gx < 0) gx += width;
-                    gy = (target_y + static_cast<int>(std::round(dy))) % height; if (gy < 0) gy += height;
+                    gx = (c_target_x + static_cast<int>(std::round(dx))) % width; if (gx < 0) gx += width;
+                    gy = (c_target_y + static_cast<int>(std::round(dy))) % height; if (gy < 0) gy += height;
                     valid = true;
                     break;
                 }
@@ -333,13 +391,17 @@ void AdvancedSpawner::generateSpawns(
 
                 Genes mutated = mutate_genes_fn(base_genes);
                 if (is_animal) {
+                    // spawnAnimalAt тихо пропускает занятую клетку, если overwrite=false -
+                    // проверяем сами, чтобы честно посчитать реально размещённых животных
+                    if (overwrite || !sim.getGrid()[gy * width + gx].animal.alive) placed++;
                     sim.spawnAnimalAt(gx, gy, mutated, overwrite);
                 } else {
                     int p_cnt = std::max(1, p_density + static_cast<int>(rng() % (2 * p_variance + 1)) - p_variance);
                     sim.spawnPlantAt(gx, gy, mutated, p_cnt, overwrite);
+                    placed++; // spawnPlantAt всегда добавляет/заменяет плотность, отказа не бывает
                 }
             }
-        } 
+        }
         else {
             // Режим "Uniform Scatter": равномерный разброс по кандидатам кисти
             std::vector<int> active_candidates = candidates;
@@ -355,10 +417,12 @@ void AdvancedSpawner::generateSpawns(
 
                 Genes mutated = mutate_genes_fn(base_genes);
                 if (is_animal) {
+                    if (overwrite || !sim.getGrid()[cell_idx].animal.alive) placed++;
                     sim.spawnAnimalAt(gx, gy, mutated, overwrite);
                 } else {
                     int p_cnt = std::max(1, p_density + static_cast<int>(rng() % (2 * p_variance + 1)) - p_variance);
                     sim.spawnPlantAt(gx, gy, mutated, p_cnt, overwrite);
+                    placed++;
                 }
 
                 spawned_count++;
@@ -371,7 +435,51 @@ void AdvancedSpawner::generateSpawns(
                 }
             }
         }
+
+        result_out->store(placed);
     });
+}
+
+void AdvancedSpawner::drawGeneSlider(const std::string& name, GeneId id, Genes& genes) {
+    float min_v = getGeneMin(id);
+    float max_v = getGeneMax(id);
+    ImGui::PushID(name.c_str());
+    ImGui::TextUnformatted(name.c_str());
+
+    ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
+    ImGui::PushItemWidth(130.0f);
+
+    // Скрываем текст внутри ползунка
+    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "");
+    ImGui::PopItemWidth();
+
+    ImGui::SameLine();
+    ImGui::PushItemWidth(60.0f);
+    if (ImGui::InputFloat("##input", &genes[id], 0.0f, 0.0f, "%.2f")) {
+        genes[id] = std::clamp(genes[id], min_v, max_v);
+    }
+    ImGui::PopItemWidth();
+    ImGui::PopID();
+}
+
+void AdvancedSpawner::drawSpawnStatus(bool is_animal) {
+    // Статус относится к последнему запущенному спавну - на другой вкладке его не показываем,
+    // иначе результат спавна животных выглядел бы отчётом о спавне растений и наоборот
+    if (last_spawn_was_animal != is_animal) return;
+
+    int res = last_spawn_result.load();
+    if (res == SPAWN_RESULT_IDLE) return;
+
+    if (res == SPAWN_RESULT_PENDING) {
+        ImGui::TextDisabled("Spawning...");
+        return;
+    }
+
+    if (res < last_spawn_requested) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Placed %d / %d (some cells were occupied - enable Overwrite to fill them)", res, last_spawn_requested);
+    } else {
+        ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), "Placed %d / %d organisms", res, last_spawn_requested);
+    }
 }
 
 void AdvancedSpawner::updateRadarPreview(const Simulation& sim, bool is_animal) {
@@ -398,12 +506,15 @@ void AdvancedSpawner::updateRadarPreview(const Simulation& sim, bool is_animal) 
         stats.median = val;
 
         if (enable_var && spread > 0.0f) {
+            // Тот же масштаб по диапазону гена, что и в generateSpawns/mutate_genes_fn -
+            // иначе превью радар-диаграммы будет врать про фактический разброс при спавне
+            float scaled_spread = spread * (max_v - min_v);
             if (dist_type == 0) { // Uniform
-                stats.min_val = std::clamp(val - spread, min_v, max_v);
-                stats.max_val = std::clamp(val + spread, min_v, max_v);
+                stats.min_val = std::clamp(val - scaled_spread, min_v, max_v);
+                stats.max_val = std::clamp(val + scaled_spread, min_v, max_v);
             } else { // Gaussian
-                stats.min_val = std::clamp(val - 2.0f * (spread * 0.5f), min_v, max_v); // 95% интервал
-                stats.max_val = std::clamp(val + 2.0f * (spread * 0.5f), min_v, max_v);
+                stats.min_val = std::clamp(val - 2.0f * (scaled_spread * 0.5f), min_v, max_v); // 95% интервал
+                stats.max_val = std::clamp(val + 2.0f * (scaled_spread * 0.5f), min_v, max_v);
             }
         } else {
             stats.min_val = val;
@@ -488,13 +599,22 @@ void AdvancedSpawner::render(
             int cell_y = std::clamp(static_cast<int>(norm_y * sim.getHeight()), 0, sim.getHeight() - 1);
 
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                // Начало жеста клика/перетаскивания - фиксируем состояние ДО правки,
+                // чтобы весь жест целиком (а не каждый его кадр) стал одним шагом Undo
+                if (!map_target_dragging) {
+                    map_target_drag_backup = pre_frame_state;
+                    map_target_dragging = true;
+                }
                 target_x = cell_x;
                 target_y = cell_y;
             }
 
-            // Обработка прокрутки колесика для изменения кисти
+            // Обработка прокрутки колесика для изменения кисти.
+            // Тоже не идёт через виджет ImGui, поэтому фиксируем шаг истории вручную,
+            // сравнивая состояние до/после - иначе Ctrl+Z не видит эти изменения вовсе
             float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f) {
+                SpawnerState before_wheel = getSpawnerState();
                 if (ImGui::GetIO().KeyCtrl) {
                     if (brush_mode == 2) { // Вращение прямоугольника
                         rotation += wheel * 0.1f;
@@ -511,6 +631,9 @@ void AdvancedSpawner::render(
                     } else if (brush_mode == 2) { // Ширина прямоугольника
                         rect_width = std::clamp(rect_width + wheel, 1.0f, 100.0f);
                     }
+                }
+                if (!(getSpawnerState() == before_wheel)) {
+                    history.push(before_wheel);
                 }
             }
         }
@@ -622,13 +745,13 @@ void AdvancedSpawner::render(
                 // Заворачиваем весь контент настройки во вместительный скроллируемый child-фрейм
                 ImGui::BeginChild("AnimalGeneticsScroll", ImVec2(0, -45), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-                // Пресеты
+                // Пресеты (только для животных - список отфильтрован по типу)
                 ImGui::Text("Saved Presets:");
                 std::vector<const char*> preset_names_c;
-                for (const auto& name : preset_names) preset_names_c.push_back(name.c_str());
+                for (const auto& name : preset_names_animal) preset_names_c.push_back(name.c_str());
 
-                if (ImGui::Combo("Preset", &current_preset_idx, preset_names_c.data(), static_cast<int>(preset_names_c.size()))) {
-                    applyPreset(preset_names[current_preset_idx]);
+                if (ImGui::Combo("Preset", &current_preset_idx_animal, preset_names_c.data(), static_cast<int>(preset_names_c.size()))) {
+                    applyPreset(preset_names_animal[current_preset_idx_animal]);
                 }
 
                 ImGui::PushItemWidth(120);
@@ -639,6 +762,12 @@ void AdvancedSpawner::render(
                     savePreset(save_preset_name_buf, true);
                     memset(save_preset_name_buf, 0, sizeof(save_preset_name_buf));
                 }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(current_preset_idx_animal == 0);
+                if (ImGui::Button("Delete Preset")) {
+                    deletePreset(preset_names_animal[current_preset_idx_animal], true);
+                }
+                ImGui::EndDisabled();
 
                 ImGui::Separator();
 
@@ -648,7 +777,7 @@ void AdvancedSpawner::render(
                     if (cell.animal.alive) {
                         if (ImGui::Button("Clone Selected Animal Genome")) {
                             animal_base_genes = cell.animal.genes;
-                            current_preset_idx = 0; // Переводим в кастомный режим
+                            current_preset_idx_animal = 0; // Переводим в кастомный режим
                         }
                     } else {
                         ImGui::TextDisabled("Select an animal on main grid to clone.");
@@ -661,39 +790,17 @@ void AdvancedSpawner::render(
 
                 // Слайдеры генов
                 ImGui::Text("Base Genome (DNA):");
-                auto draw_gene_slider = [&](const std::string& name, GeneId id, Genes& genes) {
-                    float min_v = getGeneMin(id);
-                    float max_v = getGeneMax(id);
-                    ImGui::PushID(name.c_str());
-                    ImGui::TextUnformatted(name.c_str());
-                    
-                    ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
-                    ImGui::PushItemWidth(130.0f);
-                    
-                    // Скрываем текст внутри ползунка
-                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "");
-                    ImGui::PopItemWidth();
-                    
-                    ImGui::SameLine();
-                    ImGui::PushItemWidth(60.0f);
-                    if (ImGui::InputFloat("##input", &genes[id], 0.0f, 0.0f, "%.2f")) {
-                        genes[id] = std::clamp(genes[id], min_v, max_v);
-                    }
-                    ImGui::PopItemWidth();
-                    ImGui::PopID();
-                };
-
-                draw_gene_slider("Size (Mass/Size)", GeneId::Size, animal_base_genes);
-                draw_gene_slider("Speed (Locomotion)", GeneId::Speed, animal_base_genes);
-                draw_gene_slider("Power (Combat)", GeneId::Power, animal_base_genes);
-                draw_gene_slider("Threshold (Reproduction)", GeneId::Threshold, animal_base_genes);
-                draw_gene_slider("Mutability (Mutation)", GeneId::Mutability, animal_base_genes);
-                draw_gene_slider("Diet Bias (0=Herb, 1=Carn)", GeneId::DietBias, animal_base_genes);
-                draw_gene_slider("Impulsivity (Behavior)", GeneId::Impulsivity, animal_base_genes);
-                draw_gene_slider("Sight Range (Vision)", GeneId::Sight, animal_base_genes);
-                draw_gene_slider("Smell Range (Scent)", GeneId::Smell, animal_base_genes);
-                draw_gene_slider("Social Bias (Herd)", GeneId::SocialBias, animal_base_genes);
-                draw_gene_slider("Altruism (Sharing)", GeneId::Altruism, animal_base_genes);
+                drawGeneSlider("Size (Mass/Size)", GeneId::Size, animal_base_genes);
+                drawGeneSlider("Speed (Locomotion)", GeneId::Speed, animal_base_genes);
+                drawGeneSlider("Power (Combat)", GeneId::Power, animal_base_genes);
+                drawGeneSlider("Threshold (Reproduction)", GeneId::Threshold, animal_base_genes);
+                drawGeneSlider("Mutability (Mutation)", GeneId::Mutability, animal_base_genes);
+                drawGeneSlider("Diet Bias (0=Herb, 1=Carn)", GeneId::DietBias, animal_base_genes);
+                drawGeneSlider("Impulsivity (Behavior)", GeneId::Impulsivity, animal_base_genes);
+                drawGeneSlider("Sight Range (Vision)", GeneId::Sight, animal_base_genes);
+                drawGeneSlider("Smell Range (Scent)", GeneId::Smell, animal_base_genes);
+                drawGeneSlider("Social Bias (Herd)", GeneId::SocialBias, animal_base_genes);
+                drawGeneSlider("Altruism (Sharing)", GeneId::Altruism, animal_base_genes);
 
                 ImGui::Separator();
 
@@ -712,11 +819,20 @@ void AdvancedSpawner::render(
                 {
                     float size = animal_base_genes.size;
                     float speed = animal_base_genes.speed;
-                    float sight = animal_base_genes.sight;
-                    float smell = animal_base_genes.smell;
 
-                    float base_metabolism = std::pow(size, 0.75f) * 0.15f + (sight + smell) * 0.2f + 0.3f;
-                    float step_cost = 0.5f + speed * 0.2f + size * sim.config.drag_mult;
+                    // Считаем через реальные формулы симуляции (Simulation.cpp), а не их
+                    // ручную копию - иначе предиктор незаметно разъедется с боевым балансом
+                    // при следующей настройке констант метаболизма/шага.
+                    Animal probe;
+                    probe.genes = animal_base_genes;
+                    probe.actual_size = size; // спавнится сразу взрослой особью, как spawnAnimalAt
+
+                    float base_metabolism = getMetabolicRate(probe);
+
+                    probe.energy = 1e6f;
+                    deductMoveEnergy(probe, speed, sim);
+                    float step_cost = 1e6f - probe.energy;
+
                     float active_drain = base_metabolism + speed * step_cost;
                     float max_energy = size * 10.0f;
                     float survival_ticks = base_metabolism > 0.0f ? max_energy / base_metabolism : 0.0f;
@@ -756,6 +872,7 @@ void AdvancedSpawner::render(
                     generateSpawns(sim, actionQueue, actionMutex, true);
                 }
                 ImGui::PopStyleColor(2);
+                drawSpawnStatus(true);
 
                 ImGui::EndTabItem();
             }
@@ -765,13 +882,13 @@ void AdvancedSpawner::render(
                 // Заворачиваем весь контент настройки во вместительный скроллируемый child-фрейм
                 ImGui::BeginChild("PlantGeneticsScroll", ImVec2(0, -45), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-                // Пресеты растений
+                // Пресеты растений (список отфильтрован по типу)
                 ImGui::Text("Saved Presets:");
                 std::vector<const char*> preset_names_c;
-                for (const auto& name : preset_names) preset_names_c.push_back(name.c_str());
+                for (const auto& name : preset_names_plant) preset_names_c.push_back(name.c_str());
 
-                if (ImGui::Combo("Preset", &current_preset_idx, preset_names_c.data(), static_cast<int>(preset_names_c.size()))) {
-                    applyPreset(preset_names[current_preset_idx]);
+                if (ImGui::Combo("Preset", &current_preset_idx_plant, preset_names_c.data(), static_cast<int>(preset_names_c.size()))) {
+                    applyPreset(preset_names_plant[current_preset_idx_plant]);
                 }
 
                 ImGui::PushItemWidth(120);
@@ -782,37 +899,21 @@ void AdvancedSpawner::render(
                     savePreset(save_preset_name_buf, false);
                     memset(save_preset_name_buf, 0, sizeof(save_preset_name_buf));
                 }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(current_preset_idx_plant == 0);
+                if (ImGui::Button("Delete Preset")) {
+                    deletePreset(preset_names_plant[current_preset_idx_plant], false);
+                }
+                ImGui::EndDisabled();
 
                 ImGui::Separator();
 
                 // Слайдеры генов растений
                 ImGui::Text("Base Genome (DNA):");
-                auto draw_gene_slider = [&](const std::string& name, GeneId id, Genes& genes) {
-                    float min_v = getGeneMin(id);
-                    float max_v = getGeneMax(id);
-                    ImGui::PushID(name.c_str());
-                    ImGui::TextUnformatted(name.c_str());
-                    
-                    ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
-                    ImGui::PushItemWidth(130.0f);
-                    
-                    // Скрываем текст внутри ползунка
-                    ImGui::SliderFloat("##slider", &genes[id], min_v, max_v, "");
-                    ImGui::PopItemWidth();
-                    
-                    ImGui::SameLine();
-                    ImGui::PushItemWidth(60.0f);
-                    if (ImGui::InputFloat("##input", &genes[id], 0.0f, 0.0f, "%.2f")) {
-                        genes[id] = std::clamp(genes[id], min_v, max_v);
-                    }
-                    ImGui::PopItemWidth();
-                    ImGui::PopID();
-                };
-
-                draw_gene_slider("Size (Wood Volume)", GeneId::Size, plant_base_genes);
-                draw_gene_slider("Power (Thorns/Hardness)", GeneId::Power, plant_base_genes);
-                draw_gene_slider("Threshold (Growth/Sprout)", GeneId::Threshold, plant_base_genes);
-                draw_gene_slider("Mutability (Mutation)", GeneId::Mutability, plant_base_genes);
+                drawGeneSlider("Size (Wood Volume)", GeneId::Size, plant_base_genes);
+                drawGeneSlider("Power (Thorns/Hardness)", GeneId::Power, plant_base_genes);
+                drawGeneSlider("Threshold (Growth/Sprout)", GeneId::Threshold, plant_base_genes);
+                drawGeneSlider("Mutability (Mutation)", GeneId::Mutability, plant_base_genes);
 
                 ImGui::Separator();
 
@@ -848,6 +949,7 @@ void AdvancedSpawner::render(
                     generateSpawns(sim, actionQueue, actionMutex, false);
                 }
                 ImGui::PopStyleColor(2);
+                drawSpawnStatus(false);
 
                 ImGui::EndTabItem();
             }
@@ -855,6 +957,15 @@ void AdvancedSpawner::render(
         }
 
         ImGui::EndTable(); // Безупречное завершение табличного макета!
+    }
+
+    // Завершение жеста клика/перетаскивания прицела по мини-карте: фиксируем
+    // его как один шаг Undo целиком, а не по кадру, как только кнопка мыши отпущена
+    if (map_target_dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (!(getSpawnerState() == map_target_drag_backup)) {
+            history.push(map_target_drag_backup);
+        }
+        map_target_dragging = false;
     }
 
     // Сквозной трекинг транзакций изменений на основе GetActiveID() в самом конце кадра.
