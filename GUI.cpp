@@ -1189,8 +1189,33 @@ void GUI::renderImGui() {
     // glTexImage2D читал бы из pixelBuffer больше байт, чем в нём реально есть.
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, guiWidth, guiHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelBuffer.data());
     
+    // Масштабируем картинку под текущий размер окна (а не фиксированные 512x512),
+    // сохраняя пропорции сетки мира, чтобы клетки не растягивались в эллипсы при
+    // неквадратном окне. Сама текстура по-прежнему грузится в разрешении симуляции
+    // (guiWidth x guiHeight) - меняется только размер отрисовки на экране, а его
+    // масштабирование GPU делает бесплатно для одного текстурированного квада.
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    avail.x = std::max(1.0f, avail.x);
+    avail.y = std::max(1.0f, avail.y);
+    float aspect = (guiHeight > 0) ? (float)guiWidth / (float)guiHeight : 1.0f;
+
+    ImVec2 imgSize;
+    if (avail.x / avail.y > aspect) {
+        imgSize.y = avail.y;
+        imgSize.x = avail.y * aspect;
+    } else {
+        imgSize.x = avail.x;
+        imgSize.y = avail.x / aspect;
+    }
+
+    // Центрируем получившийся прямоугольник внутри доступной области окна
+    ImVec2 cursorStart = ImGui::GetCursorPos();
+    ImGui::SetCursorPos(ImVec2(
+        cursorStart.x + (avail.x - imgSize.x) * 0.5f,
+        cursorStart.y + (avail.y - imgSize.y) * 0.5f
+    ));
+
     ImVec2 imgMin = ImGui::GetCursorScreenPos();
-    ImVec2 imgSize = ImVec2(512, 512);
     ImGui::Image((void*)(intptr_t)gridTexture, imgSize);
     
     // Рисуем кружок вокруг выбранной особи из династии, если она жива
