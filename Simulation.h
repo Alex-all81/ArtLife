@@ -27,6 +27,10 @@ public:
     int getWidth() const { return width; }
     int getHeight() const { return height; }
     int getTick() const { return tick; }
+    // Путь к JSON-файлу, из которого сейчас загружен config (конструктор/restart() его обновляют).
+    // Используется UI, чтобы Apply/Restart всегда работали с текущим экземпляром конфига,
+    // а не с общим config.json по умолчанию.
+    const std::string& getConfigPath() const { return configPath; }
     
     std::atomic<uint64_t> cumulative_animal_count{0};
     std::atomic<uint32_t> next_animal_id{1};
@@ -55,6 +59,7 @@ public:
 private:
     int width, height;
     int tick = 0;
+    std::string configPath;
     
     std::vector<Cell> gridA;
     std::vector<Cell> gridB;

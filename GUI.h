@@ -90,12 +90,6 @@ private:
     std::atomic<double> lastTickTimeMs{0.0};
     char loadPathBuffer[256] = "";
 
-    // Локальные копии настроек для отвязки UI от ядра
-    float ui_sunlight;
-    float ui_fertility;
-    float ui_mutation;
-    float ui_replace;
-
     // --- Переменные для интерактивной подсветки тепловых карт ---
     bool isHighlighting = false;
     float highlightValue = 0.5f;

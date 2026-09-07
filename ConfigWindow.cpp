@@ -78,26 +78,56 @@ void ConfigWindow::drawConfigItem(const std::string& label, bool& value, const s
     ImGui::PopID();
 }
 
+void ConfigWindow::applyConfig(
+    Simulation& sim,
+    std::queue<std::function<void()>>& actionQueue,
+    std::mutex& actionMutex,
+    bool alsoRestart
+) {
+    // Пишем в файл конфигурации ТЕКУЩЕГО экземпляра - не в общий config.json
+    // (для этого есть отдельная кнопка "Save as Default")
+    ui_config.saveToFile(sim.getConfigPath());
+
+    std::lock_guard<std::mutex> lock(actionMutex);
+    if (alsoRestart) {
+        std::string path = sim.getConfigPath();
+        actionQueue.push([&sim, path]() {
+            sim.restart(path);
+        });
+    } else {
+        WorldConfig conf = ui_config;
+        actionQueue.push([&sim, conf]() {
+            sim.config = conf;
+        });
+    }
+
+    backup_state = ui_config;
+}
+
 void ConfigWindow::render(
     Simulation& sim,
     std::queue<std::function<void()>>& actionQueue,
     std::mutex& actionMutex,
     bool& show_window
 ) {
-    if (!show_window) return;
+    if (!show_window) {
+        was_visible = false;
+        return;
+    }
 
-    if (!initialized) {
-        // Копируем текущую активную конфигурацию мира в локальный буфер UI
+    if (!was_visible) {
+        // Окно только что (пере)открылось - подтягиваем актуальный sim.config,
+        // а не то, что могло остаться в ui_config с прошлого открытия панели
         ui_config = sim.config;
         backup_state = ui_config;
         history.clear();
-        initialized = true;
+        was_visible = true;
     }
 
     // Делаем снимок оригинального состояния строго ДО начала каких-либо изменений на текущем кадре
     WorldConfig pre_frame_state = ui_config;
 
-    ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520, 540), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("World Configuration Panel", &show_window, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
@@ -106,15 +136,19 @@ void ConfigWindow::render(
     ImGuiIO& io = ImGui::GetIO();
     bool ctrl = io.KeyCtrl;
 
-    // Создаем удобный вертикальный скроллируемый child для настроек
-    ImGui::BeginChild("SettingsScrollRegion", ImVec2(0, -95), true);
+    // Резервируем место под ДВА ряда кнопок снизу (Cancel/OK/Apply/Apply&Restart
+    // и Save as Default/Save As/Load from File) - иначе они обрезаются снизу окна
+    ImGui::BeginChild("SettingsScrollRegion", ImVec2(0, -145), true);
 
     // ==========================================================
     // SECTION 1: GRID & INITIALIZATION (Reset Required)
     // ==========================================================
     if (ImGui::CollapsingHeader("Grid & Starting Population (Restart Required)")) {
         ImGui::Indent();
-        drawConfigItem("Grid Width", ui_config.grid_width, 16, 512, 
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.0f, 1.0f),
+            "Plain Apply/OK will NOT resize the running world.\nUse \"Apply and Restart\" (or Restart) for these fields to take effect.");
+        ImGui::Separator();
+        drawConfigItem("Grid Width", ui_config.grid_width, 16, 512,
             "The horizontal width of the 2D world grid.\nNote: Modifying this requires starting a new simulation!");
         drawConfigItem("Grid Height", ui_config.grid_height, 16, 512, 
             "The vertical height of the 2D world grid.\nNote: Modifying this requires starting a new simulation!");
@@ -219,22 +253,57 @@ void ConfigWindow::render(
     ImGui::Separator();
 
     // ==========================================================
-    // LOWER AREA: APPLY, LOAD, AND SAVE ACTIONS
+    // ГЛАВНЫЕ ДЕЙСТВИЯ: Cancel / OK / Apply / Apply and Restart
+    // ==========================================================
+    if (ImGui::Button("Cancel", ImVec2(90, 28))) {
+        ui_config = backup_state; // Отбрасываем несохранённые правки
+        show_window = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("OK", ImVec2(90, 28))) {
+        applyConfig(sim, actionQueue, actionMutex, false);
+        show_window = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Apply", ImVec2(90, 28))) {
+        applyConfig(sim, actionQueue, actionMutex, false);
+    }
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.5f, 0.25f, 0.0f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.65f, 0.35f, 0.0f, 1.0f));
+    if (ImGui::Button("Apply and Restart", ImVec2(150, 28))) {
+        applyConfig(sim, actionQueue, actionMutex, true);
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Cancel: discard unsaved changes and close.\n"
+            "OK: write + apply to the running simulation, then close.\n"
+            "Apply: write + apply, keep this window open.\n"
+            "Apply and Restart: also fully restarts the simulation from this file -\n"
+            "required for Grid & Starting Population changes to take effect.\n\n"
+            "All four write to THIS RUN's own config file:\n%s\n"
+            "not to config.json - use \"Save as Default\" below for that.",
+            sim.getConfigPath().c_str());
+    }
+
+    ImGui::Separator();
+
+    // ==========================================================
+    // ФАЙЛОВЫЕ ДЕЙСТВИЯ: Save as Default / Save As / Load from File
     // ==========================================================
     ImGui::Text("File & Config Actions:");
 
-    // 1. apply to current running sandbox
-    if (ImGui::Button("Apply to Simulation", ImVec2(180, 25))) {
-        WorldConfig conf = ui_config;
-        std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([&sim, conf]() {
-            sim.config = conf;
-        });
+    if (ImGui::Button("Save as Default (config.json)", ImVec2(240, 25))) {
+        ui_config.saveToFile("config.json");
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("(Applies settings immediately to the active simulation)");
+    ImGui::TextDisabled("(Overwrites config.json - the template future runs start from)");
 
-    // 2. Load from custom path
+    // Load from custom path - только подгружает в редактор выше; чтобы применить
+    // загруженное к живой симуляции, нужно нажать Apply/OK/Apply and Restart
     ImGui::PushItemWidth(120);
     ImGui::InputText("##load_file", custom_load_path, sizeof(custom_load_path));
     ImGui::PopItemWidth();
@@ -242,31 +311,15 @@ void ConfigWindow::render(
     if (ImGui::Button("Load from File", ImVec2(120, 25))) {
         WorldConfig loaded;
         if (loaded.loadFromFile(custom_load_path)) {
+            history.push(backup_state); // Состояние ДО загрузки уходит в историю отмены
             ui_config = loaded;
-            history.push(ui_config); // Заносим новое состояние из файла в историю
-            backup_state = ui_config; // Синхронизируем стабильное состояние
-            WorldConfig conf = loaded;
-            std::lock_guard<std::mutex> lock(actionMutex);
-            actionQueue.push([&sim, conf]() {
-                sim.config = conf;
-            });
+            backup_state = ui_config;
         }
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("(Loads JSON and updates current session)");
+    ImGui::TextDisabled("(Loads JSON into the editor above - use Apply/OK to make it live)");
 
-    // 3. Save to config.json (Default configuration)
-    if (ImGui::Button("Save to default (config.json)", ImVec2(240, 25))) {
-        ui_config.saveToFile("config.json");
-        WorldConfig conf = ui_config;
-        std::lock_guard<std::mutex> lock(actionMutex);
-        actionQueue.push([&sim, conf]() {
-            sim.config = conf;
-        });
-    }
-
-    // 4. Save As...
-    ImGui::SameLine();
+    // Save As...
     ImGui::PushItemWidth(120);
     ImGui::InputText("##save_file", custom_save_path, sizeof(custom_save_path));
     ImGui::PopItemWidth();

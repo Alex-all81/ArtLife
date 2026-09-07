@@ -28,8 +28,8 @@
   "altruism_transfer_mult": 0.3,
   "altruism_target_threshold": 0.5,
   "child_eff_boost": 0.5,
-  "drag_mult": 2.5
-  
+  "drag_mult": 2.5,
+
   "record_interval": 5000,
   "records_dir": "records",
   "saves_dir": "saves"  

@@ -45,11 +45,6 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     pixelBuffer.resize(sim.getWidth() * sim.getHeight());
 
-    ui_sunlight = sim.config.sunlight_base;
-    ui_fertility = sim.config.fertility_decay;
-    ui_mutation = sim.config.mutation_step;
-    ui_replace = sim.config.replace_factor;
-
     snapGrid = simulation.getGrid();
     initViewHandlers();
     
@@ -721,17 +716,15 @@ void GUI::renderFileMenu() {
     
     ImGui::SameLine();
     
-    // Передаем действие Restart в ядро через очередь
+    // Передаем действие Restart в ядро через очередь.
+    // Перезапускаем из ТЕКУЩЕГО файла конфигурации этого экземпляра (не из общего
+    // config.json), иначе правки, сделанные через World Configuration Panel, но
+    // ещё не сохранённые как Default, молча терялись бы при обычном Restart.
     if (ImGui::Button("Restart")) {
         {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this]() {
-                simulation.restart("config.json");
-                // Обновляем UI-переменные из потока ядра
-                ui_sunlight = simulation.config.sunlight_base;
-                ui_fertility = simulation.config.fertility_decay;
-                ui_mutation = simulation.config.mutation_step;
-                ui_replace = simulation.config.replace_factor;
+                simulation.restart(simulation.getConfigPath());
             });
         }
         historyTicks.clear();
@@ -755,12 +748,7 @@ void GUI::renderFileMenu() {
         {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, path]() {
-                if (simulation.loadSnapshot(path)) {
-                    ui_sunlight = simulation.config.sunlight_base;
-                    ui_fertility = simulation.config.fertility_decay;
-                    ui_mutation = simulation.config.mutation_step;
-                    ui_replace = simulation.config.replace_factor;
-                }
+                simulation.loadSnapshot(path);
             });
         }
         historyTicks.clear();
@@ -1145,29 +1133,36 @@ void GUI::renderImGui() {
             });
         }
     } else {
+        // Читаем текущее значение прямо из sim.config каждый кадр (как ui_seasons_enabled
+        // выше) - тогда правки, применённые через World Configuration Panel, отражаются
+        // здесь сразу же, без отдельной ручной пересинхронизации
+        float ui_sunlight = simulation.config.sunlight_base;
         if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
             float val = ui_sunlight;
             std::lock_guard<std::mutex> lock(actionMutex);
-            actionQueue.push([this, val]() { 
-                simulation.config.sunlight_base = val; 
+            actionQueue.push([this, val]() {
+                simulation.config.sunlight_base = val;
             });
         }
     }
-    
+
+    float ui_fertility = simulation.config.fertility_decay;
     if (ImGui::SliderFloat("Fertility Decay", &ui_fertility, 0.0001f, 0.01f, "%.4f")) {
         float val = ui_fertility;
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, val]() { simulation.config.fertility_decay = val; });
     }
-    
+
     ImGui::Separator();
     ImGui::Text("Mutation Genetics:");
-    
+
+    float ui_mutation = simulation.config.mutation_step;
     if (ImGui::SliderFloat("Mutation Speed (Step)", &ui_mutation, 0.01f, 1.0f, "%.2f")) {
         float val = ui_mutation;
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, val]() { simulation.config.mutation_step = val; });
     }
+    float ui_replace = simulation.config.replace_factor;
     if (ImGui::SliderFloat("Random Replace Factor", &ui_replace, 0.0f, 1.0f, "%.2f")) {
         float val = ui_replace;
         std::lock_guard<std::mutex> lock(actionMutex);

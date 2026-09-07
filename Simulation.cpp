@@ -749,6 +749,7 @@ void mutatePlantGenes(Genes& childGenes, std::mt19937& rng, float mutation_step,
 } // namespace
 
 Simulation::Simulation(const std::string& configFile) {
+    configPath = configFile;
     config.loadFromFile(configFile);
 
     width = config.grid_width;
@@ -1246,6 +1247,7 @@ std::map<std::string, GeneStats> Simulation::getGeneStatistics() const {
 }
 
 void Simulation::restart(const std::string& configFile) {
+    configPath = configFile;
     config.loadFromFile(configFile);
 
     width = config.grid_width;

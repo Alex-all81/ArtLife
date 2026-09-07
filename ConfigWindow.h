@@ -53,9 +53,13 @@ public:
     );
 
 private:
-    bool initialized = false;
+    // Было ли окно видимо в прошлом кадре - используется, чтобы подтягивать
+    // актуальный sim.config при КАЖДОМ (пере)открытии панели, а не один раз
+    // за всё время жизни приложения (иначе после Restart/Load Snapshot панель
+    // показывала бы старые значения).
+    bool was_visible = false;
     WorldConfig ui_config;
-    WorldConfig backup_state; // Резервная копия состояния перед началом редактирования
+    WorldConfig backup_state; // Резервная копия состояния перед началом редактирования / для Cancel
     ImGuiID last_active_id = 0; // Идентификатор активного виджета ImGui на прошлом кадре
 
     char custom_save_path[128] = "config_custom.json";
@@ -68,4 +72,10 @@ private:
     void drawConfigItem(const std::string& label, float& value, float min_val, float max_v, const std::string& desc, bool is_float = true);
     void drawConfigItem(const std::string& label, int& value, int min_val, int max_v, const std::string& desc);
     void drawConfigItem(const std::string& label, bool& value, const std::string& desc);
+
+    // Записывает ui_config в файл конфигурации ТЕКУЩЕГО экземпляра симуляции
+    // (Simulation::getConfigPath(), не config.json) и применяет его к живой
+    // симуляции. При alsoRestart=true - выполняет полноценный restart() из этого
+    // файла, иначе поля секции "Restart Required" не подхватятся.
+    void applyConfig(Simulation& sim, std::queue<std::function<void()>>& actionQueue, std::mutex& actionMutex, bool alsoRestart);
 };
