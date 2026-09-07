@@ -1253,6 +1253,17 @@ void Simulation::restart(const std::string& configFile) {
     width = config.grid_width;
     height = config.grid_height;
 
+    // Пересоздаём буферы сетки и индексы под новый размер - Grid Width/Height
+    // могли измениться (Apply and Restart из World Configuration Panel). Раньше
+    // это никогда не срабатывало на практике только потому, что config.json был
+    // невалидным JSON и grid_width/height из него не подгружались; теперь, когда
+    // он читается по-настоящему, без ресайза здесь update()/addAnimals/addPlants
+    // индексировали бы currentGrid/cellIndices за пределами их старого размера.
+    gridA.resize(width * height);
+    gridB.resize(width * height);
+    cellIndices.resize(width * height);
+    std::iota(cellIndices.begin(), cellIndices.end(), 0);
+
     int numAnimals = config.initial_animals;
     int numPlants = config.initial_plants;
 

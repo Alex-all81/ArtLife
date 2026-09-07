@@ -106,10 +106,19 @@ private:
     std::mutex snapMutex; // Блокировка копии для отрисовки
     std::vector<Cell> snapGrid;
     int snapTick = 0;
+    // Размер сетки на момент снимка snapGrid - restart() может менять
+    // simulation.getWidth()/getHeight() в любой момент на потоке симуляции;
+    // без своей копии, зафиксированной РЯДОМ со снимком сетки под тем же
+    // мьютексом, GUI-поток мог прочитать уже новый (больший) размер, но
+    // ещё старый (меньший) guiGrid/pixelBuffer - и выйти за границы буфера.
+    int snapWidth = 0;
+    int snapHeight = 0;
     std::atomic<bool> snapshotRequested{true};
 
     std::vector<Cell> guiGrid;
     int guiTick = 0;
+    int guiWidth = 0;
+    int guiHeight = 0;
 
     std::atomic<double> actualTPS{0.0};
     int ticksSinceLastTPS = 0;

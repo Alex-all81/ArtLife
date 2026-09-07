@@ -555,6 +555,8 @@ void AdvancedSpawner::render(
     std::mutex& actionMutex,
     unsigned int gridTexture,
     const std::vector<Cell>& guiGrid,
+    int guiGridWidth,
+    int guiGridHeight,
     int selected_x,
     int selected_y,
     bool has_selected_cell,
@@ -642,9 +644,12 @@ void AdvancedSpawner::render(
 
                 ImGui::Separator();
 
-                // Клонирование из выделенной клетки
-                if (has_selected_cell && selected_x >= 0 && selected_x < sim.getWidth() && selected_y >= 0 && selected_y < sim.getHeight()) {
-                    const Cell& cell = guiGrid[selected_y * sim.getWidth() + selected_x];
+                // Клонирование из выделенной клетки. Сверяемся с guiGridWidth/guiGridHeight
+                // (реальный размер переданного guiGrid), а не с живым sim.getWidth()/getHeight() -
+                // тот может уже отражать новый размер после restart() на потоке симуляции, пока
+                // guiGrid ещё не подтянул соответствующий снимок, и индексация вылетит за границы
+                if (has_selected_cell && selected_x >= 0 && selected_x < guiGridWidth && selected_y >= 0 && selected_y < guiGridHeight) {
+                    const Cell& cell = guiGrid[selected_y * guiGridWidth + selected_x];
                     if (cell.animal.alive) {
                         if (ImGui::Button("Clone Selected Animal Genome")) {
                             animal_base_genes = cell.animal.genes;

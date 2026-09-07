@@ -72,6 +72,8 @@ public:
         std::mutex& actionMutex,
         unsigned int gridTexture,
         const std::vector<Cell>& guiGrid,
+        int guiGridWidth,
+        int guiGridHeight,
         int selected_x,
         int selected_y,
         bool has_selected_cell,
