@@ -6,6 +6,7 @@
 #include <queue>
 #include <functional>
 #include <string>
+#include <limits>
 
 // Поля сравнения для структуры WorldConfig (безопасное посимвольное и строковое сравнение)
 inline bool operator==(const WorldConfig& a, const WorldConfig& b) {
@@ -68,9 +69,17 @@ private:
     // Стек истории Undo/Redo для конфигурации
     HistoryStack<WorldConfig> history;
 
-    // Хелперы для отрисовки элементов управления с подробным описанием
-    void drawConfigItem(const std::string& label, float& value, float min_val, float max_v, const std::string& desc, bool is_float = true);
-    void drawConfigItem(const std::string& label, int& value, int min_val, int max_v, const std::string& desc);
+    // Хелперы для отрисовки элементов управления с подробным описанием.
+    // min_val/max_v - удобный диапазон ПЕРЕТАСКИВАНИЯ слайдера (слайдер физически не
+    // может уйти дальше своих же границ, это просто эргономика мыши). hard_min/hard_max -
+    // реальный предел значения, которым клэмпится ТОЛЬКО текстовое поле ввода; по
+    // умолчанию не ограничено вообще (кроме диапазона самого типа), кроме полей, где есть
+    // настоящее математическое/физическое обоснование для потолка/пола (передаются явно
+    // в местах вызова с комментарием почему).
+    void drawConfigItem(const std::string& label, float& value, float min_val, float max_v, const std::string& desc,
+        float hard_min = -std::numeric_limits<float>::max(), float hard_max = std::numeric_limits<float>::max());
+    void drawConfigItem(const std::string& label, int& value, int min_val, int max_v, const std::string& desc,
+        int hard_min = std::numeric_limits<int>::min(), int hard_max = std::numeric_limits<int>::max());
     void drawConfigItem(const std::string& label, bool& value, const std::string& desc);
 
     // Записывает ui_config в файл конфигурации ТЕКУЩЕГО экземпляра симуляции

@@ -489,9 +489,12 @@ void GUI::run() {
             spawner->render(simulation, actionQueue, actionMutex, gridTexture, guiGrid, guiWidth, guiHeight, selected_x, selected_y, has_selected_cell, show_spawner_tool);
         }
 
-        if (show_config_window) {
-            configWindow->render(simulation, actionQueue, actionMutex, show_config_window);
-        }
+        // Вызываем render() безусловно (не только пока show_config_window==true) - ConfigWindow
+        // сам решает, рисовать ли себя, но ему нужно получить управление и на кадре, когда окно
+        // ЗАКРЫВАЕТСЯ, чтобы сбросить свой флаг "было видимо" и подтянуть sim.config заново при
+        // следующем открытии. Иначе правки, сделанные через Simulation Control (сезоны, солнце
+        // и т.п.), пока эта панель закрыта, не подхватывались бы даже после закрытия/открытия.
+        configWindow->render(simulation, actionQueue, actionMutex, show_config_window);
         
         // Отрисовка радарного графика генов (октаграмма)
         radar_chart.draw(simulation, simulation.getGeneStatistics());
