@@ -8,6 +8,10 @@
 #include <map>
 #include <thread>
 #include <mutex>
+#include <memory>
+
+class AdvancedSpawner;
+class ConfigWindow;
 #include <atomic>
 #include <unordered_set>
 #include <queue>
@@ -86,12 +90,6 @@ private:
     std::atomic<double> lastTickTimeMs{0.0};
     char loadPathBuffer[256] = "";
 
-    // Локальные копии настроек для отвязки UI от ядра
-    float ui_sunlight;
-    float ui_fertility;
-    float ui_mutation;
-    float ui_replace;
-
     // --- Переменные для интерактивной подсветки тепловых карт ---
     bool isHighlighting = false;
     float highlightValue = 0.5f;
@@ -108,10 +106,19 @@ private:
     std::mutex snapMutex; // Блокировка копии для отрисовки
     std::vector<Cell> snapGrid;
     int snapTick = 0;
+    // Размер сетки на момент снимка snapGrid - restart() может менять
+    // simulation.getWidth()/getHeight() в любой момент на потоке симуляции;
+    // без своей копии, зафиксированной РЯДОМ со снимком сетки под тем же
+    // мьютексом, GUI-поток мог прочитать уже новый (больший) размер, но
+    // ещё старый (меньший) guiGrid/pixelBuffer - и выйти за границы буфера.
+    int snapWidth = 0;
+    int snapHeight = 0;
     std::atomic<bool> snapshotRequested{true};
 
     std::vector<Cell> guiGrid;
     int guiTick = 0;
+    int guiWidth = 0;
+    int guiHeight = 0;
 
     std::atomic<double> actualTPS{0.0};
     int ticksSinceLastTPS = 0;
@@ -179,4 +186,12 @@ private:
     bool has_selected_cell = false;
     int selected_x = -1;
     int selected_y = -1;
+
+    // --- Advanced Spawner sandbox tool ---
+    bool show_spawner_tool = false;
+    std::unique_ptr<AdvancedSpawner> spawner;
+
+    // --- World Config Settings window ---
+    bool show_config_window = false;
+    std::unique_ptr<ConfigWindow> configWindow;
 };

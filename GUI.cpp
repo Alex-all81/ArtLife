@@ -1,4 +1,6 @@
 #include "GUI.h"
+#include "AdvancedSpawner.h"
+#include "ConfigWindow.h"
 #include <GL/glew.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
@@ -23,6 +25,17 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImPlot::CreateContext();
+
+    // Настройка контрастного неонового стиля слайдеров для лучшей видимости при перетаскивании
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.15f, 0.15f, 0.15f, 1.0f);
+        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.25f, 0.25f, 0.25f, 1.0f);
+        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.08f, 0.30f, 0.25f, 1.0f);   // Глубокий темно-бирюзовый
+        style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.10f, 0.65f, 0.50f, 1.0f);         // Яркий изумрудный
+        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.20f, 0.95f, 0.70f, 1.0f);   // Неоновый мятный
+    }
+
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init("#version 130");
     
@@ -32,14 +45,14 @@ GUI::GUI(Simulation& sim) : simulation(sim) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     pixelBuffer.resize(sim.getWidth() * sim.getHeight());
 
-    ui_sunlight = sim.config.sunlight_base;
-    ui_fertility = sim.config.fertility_decay;
-    ui_mutation = sim.config.mutation_step;
-    ui_replace = sim.config.replace_factor;
-
     snapGrid = simulation.getGrid();
+    snapWidth = simulation.getWidth();
+    snapHeight = simulation.getHeight();
     initViewHandlers();
     
+    spawner = std::make_unique<AdvancedSpawner>();
+    configWindow = std::make_unique<ConfigWindow>();
+
     simRunning = true;
     simThread = std::thread(&GUI::simLoop, this);
 }
@@ -397,6 +410,8 @@ void GUI::simLoop() {
                 std::lock_guard<std::mutex> snap_lock(snapMutex);
                 snapGrid = simulation.getGrid();
                 snapTick = simulation.getTick();
+                snapWidth = simulation.getWidth();
+                snapHeight = simulation.getHeight();
                 snapshotRequested = false;
             }
 
@@ -430,6 +445,8 @@ void GUI::simLoop() {
                 std::lock_guard<std::mutex> snap_lock(snapMutex);
                 snapGrid = simulation.getGrid();
                 snapTick = simulation.getTick();
+                snapWidth = simulation.getWidth();
+                snapHeight = simulation.getHeight();
                 snapshotRequested = false;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -450,9 +467,12 @@ void GUI::run() {
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
-        // Обновляем выбранную особь на основе выделенной ячейки
-        if (has_selected_cell && selected_x >= 0 && selected_x < simulation.getWidth() && selected_y >= 0 && selected_y < simulation.getHeight()) {
-            const Cell& cell = guiGrid[selected_y * simulation.getWidth() + selected_x];
+        // Обновляем выбранную особь на основе выделенной ячейки. Сверяемся с guiWidth/guiHeight
+        // (размер на момент снимка guiGrid), а НЕ с живым simulation.getWidth()/getHeight() -
+        // тот может уже отражать больший размер после restart() на потоке симуляции, пока
+        // guiGrid ещё не подтянул соответствующий больший снимок, и индексация вылетит за границы
+        if (has_selected_cell && selected_x >= 0 && selected_x < guiWidth && selected_y >= 0 && selected_y < guiHeight) {
+            const Cell& cell = guiGrid[selected_y * guiWidth + selected_x];
             if (cell.animal.alive) {
                 radar_chart.setSelectedAnimal(&cell.animal);
             } else {
@@ -464,6 +484,17 @@ void GUI::run() {
 
         renderImGui();
         renderGeneWindow();
+        
+        if (show_spawner_tool) {
+            spawner->render(simulation, actionQueue, actionMutex, gridTexture, guiGrid, guiWidth, guiHeight, selected_x, selected_y, has_selected_cell, show_spawner_tool);
+        }
+
+        // Вызываем render() безусловно (не только пока show_config_window==true) - ConfigWindow
+        // сам решает, рисовать ли себя, но ему нужно получить управление и на кадре, когда окно
+        // ЗАКРЫВАЕТСЯ, чтобы сбросить свой флаг "было видимо" и подтянуть sim.config заново при
+        // следующем открытии. Иначе правки, сделанные через Simulation Control (сезоны, солнце
+        // и т.п.), пока эта панель закрыта, не подхватывались бы даже после закрытия/открытия.
+        configWindow->render(simulation, actionQueue, actionMutex, show_config_window);
         
         // Отрисовка радарного графика генов (октаграмма)
         radar_chart.draw(simulation, simulation.getGeneStatistics());
@@ -697,17 +728,15 @@ void GUI::renderFileMenu() {
     
     ImGui::SameLine();
     
-    // Передаем действие Restart в ядро через очередь
+    // Передаем действие Restart в ядро через очередь.
+    // Перезапускаем из ТЕКУЩЕГО файла конфигурации этого экземпляра (не из общего
+    // config.json), иначе правки, сделанные через World Configuration Panel, но
+    // ещё не сохранённые как Default, молча терялись бы при обычном Restart.
     if (ImGui::Button("Restart")) {
         {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this]() {
-                simulation.restart("config.json");
-                // Обновляем UI-переменные из потока ядра
-                ui_sunlight = simulation.config.sunlight_base;
-                ui_fertility = simulation.config.fertility_decay;
-                ui_mutation = simulation.config.mutation_step;
-                ui_replace = simulation.config.replace_factor;
+                simulation.restart(simulation.getConfigPath());
             });
         }
         historyTicks.clear();
@@ -731,12 +760,7 @@ void GUI::renderFileMenu() {
         {
             std::lock_guard<std::mutex> lock(actionMutex);
             actionQueue.push([this, path]() {
-                if (simulation.loadSnapshot(path)) {
-                    ui_sunlight = simulation.config.sunlight_base;
-                    ui_fertility = simulation.config.fertility_decay;
-                    ui_mutation = simulation.config.mutation_step;
-                    ui_replace = simulation.config.replace_factor;
-                }
+                simulation.loadSnapshot(path);
             });
         }
         historyTicks.clear();
@@ -869,6 +893,8 @@ void GUI::renderImGui() {
         std::lock_guard<std::mutex> snap_lock(snapMutex);
         guiTick = snapTick;
         guiGrid = snapGrid;
+        guiWidth = snapWidth;
+        guiHeight = snapHeight;
     }
     
     currentTick = guiTick;
@@ -973,6 +999,13 @@ void GUI::renderImGui() {
 
     ImGui::Begin("Simulation Control");
     ImGui::Text("Tick: %s", formatWithSeparators(currentTick).c_str());
+    ImGui::SameLine(ImGui::GetWindowWidth() - 36.0f);
+    if (ImGui::Button("\xE2\x9A\x99", ImVec2(24, 24))) { // UTF-8 '⚙' gear icon
+        show_config_window = !show_config_window;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Open World Configuration Panel");
+    }
     
     float currentFps = ImGui::GetIO().Framerate;
     ImGui::Text("GUI FPS: %.1f (%.2f ms/frame)", currentFps, currentFps > 0.0 ? 1000.0f / currentFps : 0.0);
@@ -1073,6 +1106,14 @@ void GUI::renderImGui() {
     }
 
     ImGui::Separator();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.5f, 0.4f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.7f, 0.5f, 1.0f));
+    if (ImGui::Button("Open Advanced Spawning Sandbox", ImVec2(-1, 30))) {
+        show_spawner_tool = !show_spawner_tool;
+    }
+    ImGui::PopStyleColor(2);
+
+    ImGui::Separator();
     ImGui::Text("Environment Settings:");
     
     bool ui_seasons_enabled = simulation.config.seasons_enabled;
@@ -1106,29 +1147,36 @@ void GUI::renderImGui() {
             });
         }
     } else {
+        // Читаем текущее значение прямо из sim.config каждый кадр (как ui_seasons_enabled
+        // выше) - тогда правки, применённые через World Configuration Panel, отражаются
+        // здесь сразу же, без отдельной ручной пересинхронизации
+        float ui_sunlight = simulation.config.sunlight_base;
         if (ImGui::SliderFloat("Sunlight", &ui_sunlight, 0.1f, 5.0f, "%.2f")) {
             float val = ui_sunlight;
             std::lock_guard<std::mutex> lock(actionMutex);
-            actionQueue.push([this, val]() { 
-                simulation.config.sunlight_base = val; 
+            actionQueue.push([this, val]() {
+                simulation.config.sunlight_base = val;
             });
         }
     }
-    
+
+    float ui_fertility = simulation.config.fertility_decay;
     if (ImGui::SliderFloat("Fertility Decay", &ui_fertility, 0.0001f, 0.01f, "%.4f")) {
         float val = ui_fertility;
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, val]() { simulation.config.fertility_decay = val; });
     }
-    
+
     ImGui::Separator();
     ImGui::Text("Mutation Genetics:");
-    
+
+    float ui_mutation = simulation.config.mutation_step;
     if (ImGui::SliderFloat("Mutation Speed (Step)", &ui_mutation, 0.01f, 1.0f, "%.2f")) {
         float val = ui_mutation;
         std::lock_guard<std::mutex> lock(actionMutex);
         actionQueue.push([this, val]() { simulation.config.mutation_step = val; });
     }
+    float ui_replace = simulation.config.replace_factor;
     if (ImGui::SliderFloat("Random Replace Factor", &ui_replace, 0.0f, 1.0f, "%.2f")) {
         float val = ui_replace;
         std::lock_guard<std::mutex> lock(actionMutex);
@@ -1138,10 +1186,39 @@ void GUI::renderImGui() {
 
     ImGui::Begin("World View");
     glBindTexture(GL_TEXTURE_2D, gridTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, simulation.getWidth(), simulation.getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelBuffer.data());
+    // guiWidth/guiHeight - размер, СООТВЕТСТВУЮЩИЙ pixelBuffer (заполнен по guiGrid.size() чуть
+    // выше). Живой simulation.getWidth()/getHeight() может уже смениться на потоке симуляции
+    // (restart() с другим размером сетки) прежде, чем guiGrid подтянет новый снимок - тогда
+    // glTexImage2D читал бы из pixelBuffer больше байт, чем в нём реально есть.
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, guiWidth, guiHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelBuffer.data());
     
+    // Масштабируем картинку под текущий размер окна (а не фиксированные 512x512),
+    // сохраняя пропорции сетки мира, чтобы клетки не растягивались в эллипсы при
+    // неквадратном окне. Сама текстура по-прежнему грузится в разрешении симуляции
+    // (guiWidth x guiHeight) - меняется только размер отрисовки на экране, а его
+    // масштабирование GPU делает бесплатно для одного текстурированного квада.
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    avail.x = std::max(1.0f, avail.x);
+    avail.y = std::max(1.0f, avail.y);
+    float aspect = (guiHeight > 0) ? (float)guiWidth / (float)guiHeight : 1.0f;
+
+    ImVec2 imgSize;
+    if (avail.x / avail.y > aspect) {
+        imgSize.y = avail.y;
+        imgSize.x = avail.y * aspect;
+    } else {
+        imgSize.x = avail.x;
+        imgSize.y = avail.x / aspect;
+    }
+
+    // Центрируем получившийся прямоугольник внутри доступной области окна
+    ImVec2 cursorStart = ImGui::GetCursorPos();
+    ImGui::SetCursorPos(ImVec2(
+        cursorStart.x + (avail.x - imgSize.x) * 0.5f,
+        cursorStart.y + (avail.y - imgSize.y) * 0.5f
+    ));
+
     ImVec2 imgMin = ImGui::GetCursorScreenPos();
-    ImVec2 imgSize = ImVec2(512, 512);
     ImGui::Image((void*)(intptr_t)gridTexture, imgSize);
     
     // Рисуем кружок вокруг выбранной особи из династии, если она жива
@@ -1159,8 +1236,8 @@ void GUI::renderImGui() {
         }
         
         if (tx != -1 && ty != -1) {
-            float cell_w = imgSize.x / simulation.getWidth();
-            float cell_h = imgSize.y / simulation.getHeight();
+            float cell_w = imgSize.x / guiWidth;
+            float cell_h = imgSize.y / guiHeight;
             ImVec2 center(
                 imgMin.x + (tx + 0.5f) * cell_w,
                 imgMin.y + (ty + 0.5f) * cell_h
@@ -1185,17 +1262,17 @@ void GUI::renderImGui() {
         ImVec2 hoverMin = ImGui::GetItemRectMin();
         ImVec2 hoverSize = ImGui::GetItemRectSize();
         
-        int x = static_cast<int>((mousePos.x - hoverMin.x) / hoverSize.x * simulation.getWidth());
-        int y = static_cast<int>((mousePos.y - hoverMin.y) / hoverSize.y * simulation.getHeight());
-        
+        int x = static_cast<int>((mousePos.x - hoverMin.x) / hoverSize.x * guiWidth);
+        int y = static_cast<int>((mousePos.y - hoverMin.y) / hoverSize.y * guiHeight);
+
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             has_selected_cell = true;
             selected_x = x;
             selected_y = y;
         }
 
-        if (x >= 0 && x < simulation.getWidth() && y >= 0 && y < simulation.getHeight()) {
-            const Cell& cell = guiGrid[y * simulation.getWidth() + x];
+        if (x >= 0 && x < guiWidth && y >= 0 && y < guiHeight) {
+            const Cell& cell = guiGrid[y * guiWidth + x];
             
             ImGui::BeginTooltip();
             ImGui::Text("Cell: [%d, %d] (Click to Select)", x, y);
@@ -1228,8 +1305,8 @@ void GUI::renderImGui() {
         ImGui::Text("Coordinates: [%d, %d]", selected_x, selected_y);
         ImGui::Separator();
         
-        if (selected_x >= 0 && selected_x < simulation.getWidth() && selected_y >= 0 && selected_y < simulation.getHeight()) {
-            const Cell& cell = guiGrid[selected_y * simulation.getWidth() + selected_x];
+        if (selected_x >= 0 && selected_x < guiWidth && selected_y >= 0 && selected_y < guiHeight) {
+            const Cell& cell = guiGrid[selected_y * guiWidth + selected_x];
             ImGui::Text("Fertility: %.3f", cell.fertility);
             ImGui::Text("Carrion: %.2f", cell.carrion);
             ImGui::Text("Plants: %d", cell.plant_count);

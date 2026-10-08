@@ -749,6 +749,7 @@ void mutatePlantGenes(Genes& childGenes, std::mt19937& rng, float mutation_step,
 } // namespace
 
 Simulation::Simulation(const std::string& configFile) {
+    configPath = configFile;
     config.loadFromFile(configFile);
 
     width = config.grid_width;
@@ -824,6 +825,46 @@ void Simulation::addAnimals(int count) {
             }
             }
             }
+
+void Simulation::spawnAnimalAt(int x, int y, const Genes& genes, bool overwrite) {
+    if (x < 0 || x >= width || y < 0 || y >= height) return;
+    int idx = y * width + x;
+    if (overwrite || !(*currentGrid)[idx].animal.alive) {
+        Animal a;
+        a.alive = true;
+        a.id = next_animal_id.fetch_add(1, std::memory_order_relaxed);
+        a.genes = genes;
+        
+        a.maturation_age = static_cast<int>(a.genes.size * config.maturation_mult) + config.maturation_add;
+        a.age = a.maturation_age;
+        a.actual_size = a.genes.size;
+        a.energy = a.actual_size * 10.0f * 0.5f;
+        
+        std::mt19937 rng(std::random_device{}());
+        float rand_bonus = ((float)(rng() % 1000) / 1000.0f) * (config.base_max_age * 0.5f);
+        a.max_age = config.base_max_age + static_cast<int>(a.genes.size * a.genes.size * config.lifespan_mult) + static_cast<int>(rand_bonus);
+        
+        a.species_signature = calculateSpeciesSignature(a.genes);
+        (*currentGrid)[idx].animal = a;
+        cumulative_animal_count++;
+    }
+}
+
+void Simulation::spawnPlantAt(int x, int y, const Genes& genes, int count, bool overwrite) {
+    if (x < 0 || x >= width || y < 0 || y >= height) return;
+    int idx = y * width + x;
+    if (overwrite || (*currentGrid)[idx].plant_count == 0) {
+        (*currentGrid)[idx].plant_genes = genes;
+        (*currentGrid)[idx].plant_count = std::clamp(count, 0, 255);
+        (*currentGrid)[idx].plant_energy = genes.size * 10.0f * 0.5f * (*currentGrid)[idx].plant_count;
+        (*currentGrid)[idx].fertility += 0.5f * (*currentGrid)[idx].plant_count;
+    } else {
+        int new_count = std::clamp((int)(*currentGrid)[idx].plant_count + count, 0, 255);
+        (*currentGrid)[idx].plant_count = new_count;
+        (*currentGrid)[idx].plant_energy = (*currentGrid)[idx].plant_genes.size * 10.0f * 0.5f * new_count;
+        (*currentGrid)[idx].fertility += 0.5f * count;
+    }
+}
 
 void Simulation::addPlants(int count) {
     std::mt19937 rng(std::random_device{}());
@@ -1206,10 +1247,22 @@ std::map<std::string, GeneStats> Simulation::getGeneStatistics() const {
 }
 
 void Simulation::restart(const std::string& configFile) {
+    configPath = configFile;
     config.loadFromFile(configFile);
 
     width = config.grid_width;
     height = config.grid_height;
+
+    // Пересоздаём буферы сетки и индексы под новый размер - Grid Width/Height
+    // могли измениться (Apply and Restart из World Configuration Panel). Раньше
+    // это никогда не срабатывало на практике только потому, что config.json был
+    // невалидным JSON и grid_width/height из него не подгружались; теперь, когда
+    // он читается по-настоящему, без ресайза здесь update()/addAnimals/addPlants
+    // индексировали бы currentGrid/cellIndices за пределами их старого размера.
+    gridA.resize(width * height);
+    gridB.resize(width * height);
+    cellIndices.resize(width * height);
+    std::iota(cellIndices.begin(), cellIndices.end(), 0);
 
     int numAnimals = config.initial_animals;
     int numPlants = config.initial_plants;

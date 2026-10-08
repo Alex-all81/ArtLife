@@ -1,4 +1,3 @@
-```gitignore
 # Prerequisites
 *.d
 
@@ -85,3 +84,5 @@ records/
 
 # Ignore local config overrides (if you ever create one)
 config_local.json
+# Exported Claude Code conversations (/export)
+conversations/
